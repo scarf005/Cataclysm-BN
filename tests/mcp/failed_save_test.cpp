@@ -11,6 +11,7 @@
 #include "engine_client/message_feed.h"
 #include "filesystem.h"
 #include "fork_cases.h"
+#include "fresh_world.h"
 #include "game.h"
 #include "game/gamemode.h"
 #include "iexamine.h"
@@ -178,7 +179,7 @@ auto bury(const burial& options) -> std::string {
     auto game_end = end_of_game{};
     game_end.another_follows = another_follows;
     const auto keep_world = override_option("WORLD_END", "keep");
-    g->u.set_save_id(id);
+    switch_character(id);
     g->u.name = name;
     REQUIRE(g->save(false));
     const auto save = g->get_active_world()->info->folder_path() + "/" + base64_encode(id) + ".sav";
@@ -232,7 +233,7 @@ TEST_CASE("a character whose name starts with a number sign lives on", "[save][l
     clear_all_state();
     g->place_player_overmap(tripoint_abs_omt::zero());
     const auto name = std::string("#Annie");
-    g->u.set_save_id(name);
+    switch_character(name);
     g->u.name = name;
     REQUIRE(g->save(false));
     clear_creatures();
@@ -254,7 +255,7 @@ TEST_CASE("a favourite recipe outlives the character", "[save][death]") {
     const auto game_end = end_of_game{};
     const auto keep_world = override_option("WORLD_END", "keep");
     uistate = uistatedata{};
-    g->u.set_save_id("favourite_" + get_pid_string());
+    switch_character("favourite_" + get_pid_string());
     REQUIRE(g->save(false));
     const auto path = g->get_active_world()->info->folder_path() + "/uistate.json";
     REQUIRE_FALSE(whole_file(path).contains("water_clean"));
@@ -318,7 +319,7 @@ TEST_CASE("auto notes of queued squares are taken at death", "[save][death][note
         enabled.set_auto_note_status(extra, was_enabled);
     });
     enabled.set_auto_note_status(extra, true);
-    g->u.set_save_id("death_note_" + get_pid_string());
+    switch_character("death_note_" + get_pid_string());
     REQUIRE(g->save(false));
 
     const auto dim = get_map().get_bound_dimension();

@@ -35,6 +35,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "overmap/discovery.h"
 #include "overmap/omdata.h"
 #include "overmap/overmapbuffer.h"
 #include "player_activity.h"
@@ -689,7 +690,11 @@ auto reveal_woods(const Character& who, const int radius) -> bool {
     while (!next.empty()) {
         const auto pos = next.front();
         next.pop();
-        if (overmaps.reveal(pos, radius, is_natural)) { return true; }
+        auto found = overmap_notes::discovery(overmaps);
+        if (found.reveal({.center = pos, .radius = radius, .filter = is_natural})) {
+            // Also ends when the server refuses, or the search would go on over ever new land.
+            return found.commit().count > 0;
+        }
         for (const auto& neighbor : points_in_radius(pos, 1)) {
             if (seen.insert(neighbor).second && overmaps.ter(neighbor)->is_wooded()) {
                 next.push(neighbor);

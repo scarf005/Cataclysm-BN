@@ -58,13 +58,6 @@ local show_places = function(user, places)
   gapi.show_overmap(shown)
 end
 
----@param places TripointAbsOmt[]
-local reveal = function(places)
-  for _, place in ipairs(places) do
-    overmapbuffer.reveal(place, 0)
-  end
-end
-
 ---@class ProspectPickOptions
 ---@field radius integer
 
@@ -93,7 +86,7 @@ uses.prospect_pick = {
     local here = user:overmap_pos()
     overmapbuffer.generate_around(here, options.radius)
     search:show_while_searching(locale.gettext("Please wait…"))
-    reveal(overmapbuffer.find_all(here, search))
+    overmapbuffer.reveal_places(overmapbuffer.find_all(here, search))
     local text = locale.gettext("You use the %s to gather a few samples and gauge where minerals may lie nearby.")
     user:tell({ kind = MsgType.info, text = fill(text, params.item:full_name()) })
     return 0
@@ -177,7 +170,7 @@ uses.gps_device = {
     end
 
     user:tell({ kind = MsgType.good, text = locale.gettext("You add the GPS results to your map.") })
-    reveal(places)
+    overmapbuffer.reveal_places(places)
     gapi.highlight_on_overmap({})
     show_places(user, places)
     return math.floor(price)
@@ -279,7 +272,7 @@ uses.reveal_map = {
       end
       overmapbuffer.generate_around(center, options.radius)
       search:show_while_searching(locale.gettext("Please wait…"))
-      reveal(overmapbuffer.find_all(center, search))
+      overmapbuffer.reveal_places(overmapbuffer.find_all(center, search))
       if options.message ~= "" then
         user:tell({ kind = MsgType.good, text = locale.gettext(options.message) })
       end

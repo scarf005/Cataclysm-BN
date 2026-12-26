@@ -1,5 +1,6 @@
 #include "fresh_world.h"
 
+#include "avatar.h"
 #include "coordinates.h"
 #include "filesystem.h"
 #include "game.h"
@@ -16,6 +17,12 @@
 
 auto forget_overmaps() -> void {
     for_each_overmapbuffer([](const dimension_id&, overmapbuffer& buffer) { buffer.clear(); });
+}
+
+auto switch_character(const std::string& save_id) -> void {
+    g->get_active_world()->release_player_db();
+    forget_overmaps();
+    get_avatar().set_save_id(save_id);
 }
 
 auto save_empty_overmaps_around_start() -> void {

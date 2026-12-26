@@ -22,6 +22,7 @@
 #include "monster.h"
 #include "npc.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/overmapbuffer.h"
 #include "player_activity.h"
 #include "ret_val.h"
@@ -97,6 +98,7 @@ struct laid_places {
         constexpr auto radius = 5;
         auto& buffer = ACTIVE_OVERMAP_BUFFER;
         const auto center = get_avatar().abs_omt_pos();
+        auto hidden = overmap_notes::discovery(buffer);
         for (auto z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z) {
             for (auto x = -radius; x <= radius; ++x) {
                 for (auto y = -radius; y <= radius; ++y) {
@@ -107,11 +109,12 @@ struct laid_places {
                                .seen = buffer.seen(pos),
                                .explored = buffer.is_explored(pos)});
                     buffer.ter_set(pos, oter_id("field"));
-                    buffer.set_seen(pos, false);
+                    hidden.set(pos, false);
                     if (buffer.is_explored(pos)) { buffer.toggle_explored(pos); }
                 }
             }
         }
+        REQUIRE_FALSE(hidden.commit().refused);
         for (const auto& place : places) {
             buffer.ter_set(center + place, oter_id("test_special_args_a"));
         }
@@ -121,11 +124,13 @@ struct laid_places {
     auto operator=(const laid_places&) -> laid_places& = delete;
     ~laid_places() {
         auto& buffer = ACTIVE_OVERMAP_BUFFER;
+        auto restored = overmap_notes::discovery(buffer);
         for (const auto& [pos, square] : before) {
             buffer.ter_set(pos, square.terrain);
-            buffer.set_seen(pos, square.seen);
+            restored.set(pos, square.seen);
             if (buffer.is_explored(pos) != square.explored) { buffer.toggle_explored(pos); }
         }
+        restored.commit();
     }
 };
 

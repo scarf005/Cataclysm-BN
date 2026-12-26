@@ -22,6 +22,7 @@
 #include "monstergenerator.h"
 #include "mtype.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
@@ -233,13 +234,15 @@ auto defense_game::init_map() -> bool
     refresh_display();
 
     auto &starting_om = get_primary_overmapbuffer().get( point_abs_om() );
+    auto found = overmap_notes::discovery( get_primary_overmapbuffer() );
     for( int x = 0; x < OMAPX; x++ ) {
         for( int y = 0; y < OMAPY; y++ ) {
             tripoint_om_omt p( x, y, 0 );
             starting_om.ter_set( p, oter_id( "field" ) );
-            starting_om.seen( p ) = true;
+            found.mark( project_combine( starting_om.pos(), p ), true );
         }
     }
+    found.commit();
 
     switch( location ) {
         case DEFLOC_NULL:
@@ -274,8 +277,6 @@ auto defense_game::init_map() -> bool
         ::popup( _( "The game cannot start, because the defense location could not be placed." ) );
         return false;
     }
-
-    starting_om.save();
 
     // Init the map
     int old_percent = 0;

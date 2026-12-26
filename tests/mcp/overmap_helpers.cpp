@@ -1,6 +1,7 @@
 #include "overmap_helpers.h"
 
 #include "game_client/client_interaction.h"
+#include "overmap/discovery.h"
 #include "state_helpers.h"
 #include "uistate.h"
 
@@ -31,13 +32,14 @@ fixed_world::~fixed_world() {
 auto lay_terrain(const tripoint_abs_omt& center) -> void {
     constexpr auto kinds = std::array{
         "forest", "field", "road_ns", "road_ew", "forest_trail_ns", "lake_surface", "forest_thick"};
+    auto found = overmap_notes::discovery(ACTIVE_OVERMAP_BUFFER);
     for (auto y = -25; y <= 25; ++y) {
         for (auto x = -40; x <= 40; ++x) {
             const auto at = center + point(x, y);
             ACTIVE_OVERMAP_BUFFER
                 .ter_set(at, oter_id(kinds[static_cast<std::size_t>((x * 7 + y * 3 + 1000) % 7)]));
-            ACTIVE_OVERMAP_BUFFER.set_seen(at, (x + 2 * y + 1001) % 5 != 0);
-            const auto explored = (x * 3 + y + 1000) % 11 == 0 && ACTIVE_OVERMAP_BUFFER.seen(at);
+            found.set(at, (x + 2 * y + 1001) % 5 != 0);
+            const auto explored = (x * 3 + y + 1000) % 11 == 0 && found.seen(at);
             if (ACTIVE_OVERMAP_BUFFER.is_explored(at) != explored) {
                 ACTIVE_OVERMAP_BUFFER.toggle_explored(at);
             }
@@ -45,6 +47,7 @@ auto lay_terrain(const tripoint_abs_omt& center) -> void {
             if (ACTIVE_OVERMAP_BUFFER.has_note(at)) { ACTIVE_OVERMAP_BUFFER.delete_note(at); }
         }
     }
+    REQUIRE_FALSE(found.commit().refused);
 }
 
 auto lay_city(const tripoint_abs_omt& center, const point& offset, const std::string& name)

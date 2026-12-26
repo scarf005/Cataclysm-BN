@@ -150,6 +150,7 @@
 #include "npc_class.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_notes.h"
@@ -16164,6 +16165,7 @@ void game::vertical_notes( int z_before, int z_after )
     // Figure out where we know there are up/down connectors
     // Fill in all the tiles we know about (e.g. subway stations)
     static const int REVEAL_RADIUS = 40;
+    auto found = overmap_notes::discovery( get_overmapbuffer( current_dimension_id_ ) );
     for( const tripoint_abs_omt &p : points_in_radius( u.abs_omt_pos(), REVEAL_RADIUS ) ) {
         const tripoint_abs_omt cursp_before( p.xy(), z_before );
         const tripoint_abs_omt cursp_after( p.xy(), z_after );
@@ -16179,16 +16181,17 @@ void game::vertical_notes( int z_before, int z_after )
         const oter_id &ter2 = get_overmapbuffer( current_dimension_id_ ).ter( cursp_after );
         if( z_after > z_before && ter->has_flag( oter_flags::known_up ) &&
             !ter2->has_flag( oter_flags::known_down ) ) {
-            get_overmapbuffer( current_dimension_id_ ).set_seen( cursp_after, true );
+            found.set( cursp_after, true );
             get_overmapbuffer( current_dimension_id_ ).add_note( cursp_after, string_format( ">:W;%s",
                     _( "AUTO: goes down" ) ) );
         } else if( z_after < z_before && ter->has_flag( oter_flags::known_down ) &&
                    !ter2->has_flag( oter_flags::known_up ) ) {
-            get_overmapbuffer( current_dimension_id_ ).set_seen( cursp_after, true );
+            found.set( cursp_after, true );
             get_overmapbuffer( current_dimension_id_ ).add_note( cursp_after, string_format( "<:W;%s",
                     _( "AUTO: goes up" ) ) );
         }
     }
+    found.commit();
 }
 
 auto game::update_map( Character &who ) -> point_rel_sm
@@ -16339,8 +16342,10 @@ auto ask_overmap_sight( const tripoint_abs_omt &center, const int range )
     auto costs = std::vector<int> {};
     for( const auto &p : area ) {
         const auto &ter = overmaps.ter( p );
-        // set_seen() can turn this into an ore vein, which changes the costs of the squares after it.
-        if( !overmaps.seen( p ) && is_ot_match( "empty_rock", ter, ot_match_type::type ) ) {
+        // Seeing it can make an ore vein, which changes the costs of the squares after it. The square
+        // of the player counts as seen, but the server may not know yet.
+        if( p != center && !overmaps.seen( p ) &&
+            is_ot_match( "empty_rock", ter, ot_match_type::type ) ) {
             return std::nullopt;
         }
         costs.push_back( ter->get_see_cost() );
@@ -16376,12 +16381,14 @@ void game::update_overmap_seen()
     const tripoint_abs_omt ompos = u.abs_omt_pos();
     const int dist = u.overmap_sight_range( light_level( u.bub_pos().z() ) );
     const int dist_squared = dist * dist;
+    auto found = overmap_notes::discovery( get_overmapbuffer( current_dimension_id_ ) );
     // We can always see where we're standing
-    get_overmapbuffer( current_dimension_id_ ).set_seen( ompos, true );
+    found.set( ompos, true );
     if( const auto visible = ask_overmap_sight( ompos, dist ) ) {
         for( const auto &p : *visible ) {
-            get_overmapbuffer( current_dimension_id_ ).set_seen( p, true );
+            found.set( p, true );
         }
+        found.commit();
         return;
     }
     for( const tripoint_abs_omt &p : points_in_radius( ompos, dist ) ) {
@@ -16409,11 +16416,12 @@ void game::update_overmap_seen()
         if( sight_points >= 0 ) {
             tripoint_abs_omt seen( p );
             do {
-                get_overmapbuffer( current_dimension_id_ ).set_seen( seen, true );
+                found.set( seen, true );
                 --seen.z();
             } while( seen.z() >= 0 );
         }
     }
+    found.commit();
 }
 
 // TODO: abstract out the location checking code

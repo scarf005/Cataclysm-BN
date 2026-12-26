@@ -11,6 +11,7 @@
 #include "magic/spellbook_callback.h"
 #include "map/map.h"
 #include "map/submap_load_manager.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -57,6 +58,14 @@ auto highlight(const sol::table& places) -> void {
     for (auto i = std::size_t{1}; i <= places.size(); ++i) {
         highlighted.insert(places.get<tripoint_abs_omt>(i));
     }
+}
+
+auto reveal_places(const sol::table& places) -> bool {
+    auto found = overmap_notes::discovery(get_active_overmapbuffer());
+    for (auto i = std::size_t{1}; i <= places.size(); ++i) {
+        found.reveal({.center = places.get<tripoint_abs_omt>(i)});
+    }
+    return found.commit().count > 0;
 }
 
 auto query_spells(uilist& menu, const sol::table& spells) -> int {
@@ -141,6 +150,9 @@ auto cata::item_uses_map::reg_overmapbuffer(luna::userlib& lib) -> void {
     DOC("Makes all overmaps within a square radius. A search of a large area is much faster after this.");
     DOC_PARAMS("center: TripointAbsOmt", "radius: integer");
     luna::set_fx(lib, "generate_around", &generate_around);
+    DOC("Reveals each of these places at once. Much faster than `reveal` for one after another. Returns true if any of them was new.");
+    DOC_PARAMS("places: TripointAbsOmt[]");
+    luna::set_fx(lib, "reveal_places", &reveal_places);
 }
 
 auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {

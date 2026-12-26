@@ -14,6 +14,7 @@
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "pldata.h"
@@ -145,14 +146,16 @@ bool tutorial_game::init()
     // Assume overmap zero
     const tripoint_abs_omt lp_abs = project_combine( point_abs_om(), lp );
     auto &starting_om = get_primary_overmapbuffer().get( point_abs_om() );
+    auto found = overmap_notes::discovery( get_primary_overmapbuffer() );
     for( int i = 0; i < OMAPX; i++ ) {
         for( int j = 0; j < OMAPY; j++ ) {
             tripoint_om_omt p( i, j, 0 );
             starting_om.ter_set( p + tripoint_below, rock );
             // Start with the overmap revealed
-            starting_om.seen( p ) = true;
+            found.mark( project_combine( starting_om.pos(), p ), true );
         }
     }
+    found.commit();
     starting_om.ter_set( lp, oter_id( "tutorial" ) );
     starting_om.ter_set( lp + tripoint_below, oter_id( "tutorial" ) );
     starting_om.clear_mon_groups();

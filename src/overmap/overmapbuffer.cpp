@@ -7,6 +7,7 @@
 #include "color.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "discovery.h"
 #include "distribution_grid.h"
 #include "exploration.h"
 #include "filesystem.h"
@@ -673,13 +674,9 @@ auto overmapbuffer::seen(const tripoint_abs_omt& p) -> bool {
 }
 
 void overmapbuffer::set_seen(const tripoint_abs_omt& p, bool seen) {
-    const overmap_with_local_coords om_loc = get_om_global(p);
-    auto& seen_flag = om_loc.om->seen(om_loc.local);
-    // Check the seen flag first: most tiles are already seen, and the terrain match is slow.
-    if (!seen_flag && is_ot_match("empty_rock", ter(p), ot_match_type::type)) {
-        om_loc.om->spawn_ores(p);
-    }
-    seen_flag = seen;
+    auto found = overmap_notes::discovery(*this);
+    found.set(p, seen);
+    found.commit();
 }
 
 auto overmapbuffer::ter(const tripoint_abs_omt& p) -> const oter_id& {
@@ -741,25 +738,15 @@ auto overmapbuffer::reveal(const point_abs_omt& center, int radius, int z) -> bo
 }
 
 auto overmapbuffer::reveal(const tripoint_abs_omt& center, int radius) -> bool {
-    return reveal(center, radius, [](const oter_id&) { return true; });
+    return reveal(center, radius, std::function<bool(const oter_id&)>());
 }
 
 auto overmapbuffer::reveal(
     const tripoint_abs_omt& center, int radius, const std::function<bool(const oter_id&)>& filter)
     -> bool {
-    int radius_squared = radius * radius;
-    bool result = false;
-    for (int i = -radius; i <= radius; i++) {
-        for (int j = -radius; j <= radius; j++) {
-            const tripoint_abs_omt p = center + point(i, j);
-            if (seen(p)) { continue; }
-            if (trigdist && i * i + j * j > radius_squared) { continue; }
-            if (!filter(ter(p))) { continue; }
-            result = true;
-            set_seen(p, true);
-        }
-    }
-    return result;
+    auto found = overmap_notes::discovery(*this);
+    found.reveal({.center = center, .radius = radius, .filter = filter});
+    return found.commit().count > 0;
 }
 
 auto overmap_path_params::for_player() -> overmap_path_params {
@@ -947,8 +934,11 @@ auto overmapbuffer::reveal_route(
     // TODO: tick params.popup
     const auto path = pf::greedy_path(start, finish, O * 2, estimate);
 
-    for (const auto& node : path.nodes) { reveal(base + node.pos, params.radius); }
-    return !path.nodes.empty();
+    auto found = overmap_notes::discovery(*this);
+    for (const auto& node : path.nodes) {
+        found.reveal({.center = base + node.pos, .radius = params.radius});
+    }
+    return !found.commit().refused && !path.nodes.empty();
 }
 
 auto overmapbuffer::overmap_special_at(const tripoint_abs_omt& loc)

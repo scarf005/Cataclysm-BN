@@ -20,6 +20,7 @@
 #include "map/submap_load_manager.h"
 #include "map_helpers.h"
 #include "map_memory.h"
+#include "mcp/fresh_world.h"
 #include "monster.h"
 #include "npc.h"
 #include "player_helpers.h"
@@ -500,10 +501,10 @@ TEST_CASE("a character whose first save failed is not in the list", "[world][sav
     const auto old_hooks = hooks["on_game_save"].get<sol::object>();
     const auto cleanup = on_out_of_scope([&]() {
         hooks["on_game_save"] = old_hooks;
-        g->u.set_save_id(old_id);
+        switch_character(old_id);
         w->info->world_saves = old_saves;
     });
-    g->u.set_save_id("never_saved_" + get_pid_string());
+    switch_character("never_saved_" + get_pid_string());
     const auto save = save_t::from_save_id(g->u.get_save_id());
     auto save_hooks = lua.create_table();
     save_hooks[1] = [&](sol::table /*params*/) {

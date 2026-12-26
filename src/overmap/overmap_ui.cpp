@@ -13,6 +13,7 @@
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "cursesport.h"
+#include "discovery.h"
 #include "distribution_grid.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_contract.h"
@@ -1027,6 +1028,7 @@ static void place_ter_or_special(tripoint_abs_omt& curs, const std::string& om_a
             if (const std::optional<tripoint_rel_ms> vec = ctxt.get_direction(action)) {
                 curs += vec->xy().raw();
             } else if (action == "CONFIRM") { // Actually modify the overmap
+                const auto person = overmap_notes::person_request{};
                 if (terrain) {
                     ACTIVE_OVERMAP_BUFFER.ter_set(curs, uistate.place_terrain->id.id());
                     ACTIVE_OVERMAP_BUFFER.set_seen(curs, true);
@@ -1035,9 +1037,9 @@ static void place_ter_or_special(tripoint_abs_omt& curs, const std::string& om_a
                             {.special = uistate.place_special->id,
                              .places = {curs},
                              .dir = uistate.omedit_rotation})) {
-                        for (const auto& pos : placed->tiles) {
-                            ACTIVE_OVERMAP_BUFFER.set_seen(pos, true);
-                        }
+                        auto found = overmap_notes::discovery(ACTIVE_OVERMAP_BUFFER);
+                        for (const auto& pos : placed->tiles) { found.set(pos, true); }
+                        found.commit();
                     } else {
                         popup(_("The special could not be placed."));
                     }

@@ -80,6 +80,7 @@
 #include "npc.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "player.h"
 #include "point_float.h"
 #include "profile.h"
@@ -6484,17 +6485,18 @@ auto map::update_visibility_cache(const int zlev, const std::function<void()>& w
 
 auto map::mark_overmap_seen(const std::vector<int>& sm_squares_seen) -> void {
     // Four submaps share one overmap tile: set each tile once.
-    auto& overmaps = get_overmapbuffer(bound_dimension_);
+    auto found = overmap_notes::discovery(get_overmapbuffer(bound_dimension_));
     auto seen_omts = std::vector<point_abs_omt>{};
     for (const auto p : bubble_submaps()) {
         if (sm_squares_seen[p.x() * my_MAPSIZE + p.y()] > 36) { // 25% of the submap is visible
             const auto omt = project_to<coords::omt>(map_local_to_abs(*this, p)).xy();
             if (std::ranges::find(seen_omts, omt) == seen_omts.end()) {
                 seen_omts.push_back(omt);
-                overmaps.set_seen(tripoint_abs_omt(omt, 0), true);
+                found.set(tripoint_abs_omt(omt, 0), true);
             }
         }
     }
+    found.commit();
 }
 
 auto map::get_visibility_variables_cache() const -> const visibility_variables& {

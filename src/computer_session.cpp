@@ -31,7 +31,9 @@
 #include "mtype.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "math/point.h"
 #include "rng.h"
@@ -571,6 +573,7 @@ void computer_session::action_maps()
     Character &player_character = get_player_character();
     player_character.moves -= 30;
     const tripoint_abs_omt center = player_character.abs_omt_pos();
+    const auto person = overmap_notes::person_request{};
     get_overmapbuffer( get_map().get_bound_dimension() ).reveal( center.xy(), 40, 0 );
     query_any(
         _( "Surface map data downloaded.  Local anomalous-access error logged.  Press any key…" ) );
@@ -583,16 +586,20 @@ void computer_session::action_map_sewer()
     Character &player_character = get_player_character();
     player_character.moves -= 30;
     const tripoint_abs_omt center = player_character.abs_omt_pos();
+    const auto person = overmap_notes::person_request{};
+    auto &overmaps = get_overmapbuffer( get_map().get_bound_dimension() );
+    auto found = overmap_notes::discovery( overmaps );
     for( int i = -60; i <= 60; i++ ) {
         for( int j = -60; j <= 60; j++ ) {
             point offset( i, j );
-            const oter_id &oter = get_overmapbuffer( get_map().get_bound_dimension() ).ter( center + offset );
+            const oter_id &oter = overmaps.ter( center + offset );
             if( is_ot_match( "sewer", oter, ot_match_type::type ) ||
                 is_ot_match( "sewage", oter, ot_match_type::prefix ) ) {
-                get_overmapbuffer( get_map().get_bound_dimension() ).set_seen( center + offset, true );
+                found.set( center + offset, true );
             }
         }
     }
+    found.commit();
     query_any( _( "Sewage map data downloaded.  Press any key…" ) );
     comp.remove_option( COMPACT_MAP_SEWER );
 }
@@ -602,16 +609,20 @@ void computer_session::action_map_subway()
     Character &player_character = get_player_character();
     player_character.moves -= 30;
     const tripoint_abs_omt center = player_character.abs_omt_pos();
+    const auto person = overmap_notes::person_request{};
+    auto &overmaps = get_overmapbuffer( get_map().get_bound_dimension() );
+    auto found = overmap_notes::discovery( overmaps );
     for( int i = -60; i <= 60; i++ ) {
         for( int j = -60; j <= 60; j++ ) {
             point offset( i, j );
-            const oter_id &oter = get_overmapbuffer( get_map().get_bound_dimension() ).ter( center + offset );
+            const oter_id &oter = overmaps.ter( center + offset );
             if( is_ot_match( "subway", oter, ot_match_type::type ) ||
                 is_ot_match( "lab_train_depot", oter, ot_match_type::contains ) ) {
-                get_overmapbuffer( get_map().get_bound_dimension() ).set_seen( center + offset, true );
+                found.set( center + offset, true );
             }
         }
     }
+    found.commit();
     query_any( _( "Subway map data downloaded.  Press any key…" ) );
     comp.remove_option( COMPACT_MAP_SUBWAY );
 }

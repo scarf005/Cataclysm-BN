@@ -8,6 +8,7 @@
 #    include "cached_options.h"
 #    include "calendar.h"
 #    include "cata_utility.h"
+#    include "catacharset.h"
 #    include "catch/catch.hpp"
 #    include "client_screen_support.h"
 #    include "debug.h"
@@ -20,6 +21,7 @@
 #    include "event/records.h"
 #    include "filesystem.h"
 #    include "forked_process.h"
+#    include "fresh_world.h"
 #    include "game.h"
 #    include "game/creation.h"
 #    include "game_client/loading_ui_client.h"
@@ -40,6 +42,7 @@
 #    include "mcp/mcp_engine_server.h"
 #    include "morale.h"
 #    include "newcharacter.h"
+#    include "overmap/discovery.h"
 #    include "overmap/exploration.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_place.h"
@@ -96,6 +99,16 @@ auto line_of(const json& request, const json& rest) -> std::string {
 const auto no_notes = std::vector<json>(OVERMAP_LAYERS, json::array());
 const auto no_marks =
     std::vector<json>(OVERMAP_LAYERS, json::array({json::array({false, OMAPX * OMAPY})}));
+
+/// Agrees to a discovery, as exp-server does.
+auto agree_to_discovery(const json& request) -> std::string {
+    const auto& params = request.at("params");
+    auto count = 0;
+    for (const auto& run : params.at("runs")) { count += run.at(1).get<int>(); }
+    return line_of(request, {{"result", {{"value", params.at("value")}, {"count", count}}}});
+}
+/// Answers the discoveries of every scripted server. Change it only while there is none.
+auto on_discover = script(agree_to_discovery);
 
 /// A server that greets with any token and answers calculations from a script, one connection at a
 /// time. The configured server returns when it is destroyed.
@@ -166,7 +179,8 @@ private:
             }
             const auto request = json::parse(line);
             line.clear();
-            // Every overmap that opens asks for its notes. The scripts are about other requests.
+            // Every overmap that opens asks for its notes, and the game shows land by itself. The
+            // scripts are about other requests.
             const auto reply =
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
@@ -177,6 +191,8 @@ private:
                                  {"explored", no_marks},
                                  {"visible", no_marks},
                                  {"path", no_marks}}}})
+                : request.at("method") == "notes.discover"
+                    ? on_discover(request)
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);
@@ -592,6 +608,146 @@ TEST_CASE("a path mark needs an answer that confirms it", "[calculation][overmap
     const auto& params = asked.front().at("params");
     CHECK(params.at("path") == !before);
     CHECK(params.at("at") == json::array({at.x(), at.y(), at.z()}));
+}
+
+/// Land may show only when exp-server says that it recorded all of it. Answers a discovery with
+/// another value, another count, parts missing or of a wrong type, and a refusal. The square must
+/// stay hidden, the game must tell the player once and not at every step, and a later try with the
+/// real server must work.
+TEST_CASE("a discovery needs an answer that confirms it", "[calculation][overmap][notes][seen]") {
+    clear_all_state();
+    auto& buffer = ACTIVE_OVERMAP_BUFFER;
+    const auto at = get_avatar().abs_omt_pos();
+    const auto before = buffer.seen(at);
+    const auto cleanup = on_out_of_scope([&] { buffer.set_seen(at, before); });
+    // One of these is a change, and after a change that worked the next refusal is news.
+    buffer.set_seen(at, true);
+    buffer.set_seen(at, false);
+    REQUIRE_FALSE(buffer.seen(at));
+    const auto answers = std::vector<json>{
+        json{{"result", {{"value", false}, {"count", 1}}}},
+        json{{"result", {{"value", true}, {"count", 2}}}},
+        json{{"result", {{"value", true}, {"count", -1}}}},
+        json{{"result", {{"value", true}, {"count", "1"}}}},
+        json{{"result", {{"value", 1}, {"count", 1}}}},
+        json{{"result", {{"value", true}}}},
+        json{{"result", json::object()}},
+        json{{"error", {{"code", -32603}, {"message", "refused"}}}}};
+    const auto& answer = answers.at(GENERATE(0, 1, 2, 3, 4, 5, 6, 7));
+    CAPTURE(answer.dump());
+    open_world();
+    auto asked = std::vector<json>{};
+    auto told = std::vector<std::string>{};
+    {
+        const auto restore = restore_on_out_of_scope<script>(on_discover);
+        on_discover = [&](const json& request) {
+            asked.push_back(request);
+            return line_of(request, answer);
+        };
+        calculation::watch_messages([&](const std::string& text) { told.push_back(text); });
+        const auto unwatch = on_out_of_scope([] { calculation::watch_messages({}); });
+        const auto server = scripted_server([](const json& request) {
+            return line_of(request, no_overmap);
+        });
+        buffer.set_seen(at, true);
+        CHECK_FALSE(buffer.seen(at));
+        CHECK_FALSE(buffer.reveal(at, 0));
+        CHECK_FALSE(buffer.seen(at));
+    }
+    REQUIRE(asked.size() == 2);
+    CHECK(told.size() == 1);
+    const auto place = project_remain<coords::om>(at);
+    const auto& local = place.remainder_tripoint;
+    const auto index = (local.z() + 10) * 32400 + local.y() * 180 + local.x();
+    for (const auto& request : asked) {
+        auto params = request.at("params");
+        params.erase("world");
+        CHECK(
+            params
+            == json{{"player", base64_encode(get_avatar().get_save_id())},
+                    {"dimension", ""},
+                    {"overmap", json::array({place.quotient.x(), place.quotient.y()})},
+                    {"value", true},
+                    {"runs", json::array({json::array({index, 1})})}});
+    }
+
+    buffer.set_seen(at, true);
+    CHECK(buffer.seen(at));
+}
+
+/// One step can show many squares, on both sides of a border. Marks squares that follow each other
+/// over a row and over a level, one on the next overmap, one to hide and one that is seen already.
+/// The server must get sorted runs, one request for each overmap and value, and nothing twice. If
+/// it refuses one overmap, the other one still changes.
+TEST_CASE("a step asks once for each overmap", "[calculation][overmap][notes][seen]") {
+    clear_all_state();
+    const auto dim = dimension_id("discover_" + get_pid_string());
+    const auto cleanup = on_out_of_scope([&] {
+        unload_overmapbuffer_dimension(dim);
+        g->get_active_world()->delete_dimension_data(dim.str());
+    });
+    auto& buffer = get_overmapbuffer(dim);
+    constexpr auto level_end = tripoint_abs_omt(OMAPX - 1, OMAPY - 1, -1);
+    constexpr auto level_start = tripoint_abs_omt(0, 0, 0);
+    constexpr auto row_end = tripoint_abs_omt(OMAPX - 1, 20, 0);
+    constexpr auto row_start = tripoint_abs_omt(0, 21, 0);
+    constexpr auto beyond = tripoint_abs_omt(OMAPX, 20, 0);
+    constexpr auto hidden = tripoint_abs_omt(5, 5, 0);
+    constexpr auto known = tripoint_abs_omt(7, 7, 0);
+    buffer.get_om_global(beyond);
+    buffer.set_seen(hidden, true);
+    buffer.set_seen(known, true);
+    const auto refuses = GENERATE(false, true);
+    CAPTURE(refuses);
+    open_world();
+    auto asked = std::vector<json>{};
+    auto result = overmap_notes::discovered{};
+    {
+        const auto restore = restore_on_out_of_scope<script>(on_discover);
+        on_discover = [&](const json& request) {
+            const auto& params = request.at("params");
+            asked.push_back(
+                json::array({params.at("overmap"), params.at("value"), params.at("runs")}));
+            if (refuses && params.at("overmap") == json::array({0, 0})) {
+                return line_of(request, {{"error", {{"code", -32603}, {"message", "refused"}}}});
+            }
+            return agree_to_discovery(request);
+        };
+        const auto server = scripted_server([](const json& request) {
+            return line_of(request, no_overmap);
+        });
+        auto found = overmap_notes::discovery(buffer);
+        for (const auto& at : {row_start, beyond, level_start, known, row_end, level_end}) {
+            found.mark(at, true);
+        }
+        found.mark(hidden, false);
+        CHECK(found.seen(row_start));
+        CHECK_FALSE(found.seen(hidden));
+        // Nothing changes before the server has agreed.
+        CHECK_FALSE(buffer.seen(row_start));
+        CHECK(buffer.seen(hidden));
+        CHECK(asked.empty());
+        result = found.commit();
+    }
+    const auto ground = 10 * OMAPX * OMAPY;
+    const auto shown = json::array(
+        {json::array({0, 0}), true,
+         json::array({json::array({ground - 1, 2}), json::array({ground + 20 * 180 + 179, 2})})});
+    const auto hid = json::array(
+        {json::array({0, 0}), false, json::array({json::array({ground + 5 * 180 + 5, 1})})});
+    const auto next = json::array(
+        {json::array({1, 0}), true, json::array({json::array({ground + 20 * 180, 1})})});
+    CHECK(
+        asked == (refuses ? std::vector<json>{shown, next} : std::vector<json>{shown, hid, next}));
+    CHECK(result.refused == refuses);
+    CHECK(result.count == (refuses ? 1 : 6));
+    for (const auto& at : {row_start, level_start, row_end, level_end}) {
+        CAPTURE(at);
+        CHECK(buffer.seen(at) == !refuses);
+    }
+    CHECK(buffer.seen(hidden) == refuses);
+    CHECK(buffer.seen(known));
+    CHECK(buffer.seen(beyond));
 }
 
 /// An overmap without contents must never replace anything in a save.
@@ -1074,19 +1230,29 @@ TEST_CASE("the server decides what is seen of the overmap", "[calculation][overm
     const auto area = points_in_radius(center, range);
     auto old_terrain = std::vector<oter_id>{};
     auto old_seen = std::vector<bool>{};
+    const auto hide_all = [&] {
+        auto hidden = overmap_notes::discovery(overmaps);
+        for (const auto& p : area) { hidden.mark(p, false); }
+        hidden.commit();
+    };
     for (const auto& p : area) {
         old_terrain.push_back(overmaps.ter(p));
         old_seen.push_back(overmaps.seen(p));
         overmaps.ter_set(p, oter_id("field"));
-        overmaps.set_seen(p, false);
     }
+    hide_all();
     const auto cleanup = on_out_of_scope([&] {
+        // The real server never heard of what the scripted one agreed to.
+        hide_all();
+        auto restored = overmap_notes::discovery(overmaps);
         auto i = size_t{0};
         for (const auto& p : area) {
-            overmaps.set_seen(p, old_seen[i]);
+            restored.mark(p, old_seen[i]);
             overmaps.ter_set(p, old_terrain[i++]);
         }
+        restored.commit();
     });
+    open_world();
     overmaps.ter_set(center + point(2, 0), oter_id("forest"));
     overmaps.ter_set(center + point(0, -1), oter_id("forest"));
     REQUIRE(oter_id("forest")->get_see_cost() != oter_id("field")->get_see_cost());
@@ -1453,9 +1619,9 @@ TEST_CASE("the server hears who plays and where", "[calculation][overmap][notes]
     const auto origin = player_reality_bubble_origin();
     const auto pocket = dimension_id("notes_at_" + get_pid_string());
     const auto cleanup = on_out_of_scope([&] {
-        you.set_save_id(name);
         g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
         g->delete_dimension(pocket);
+        switch_character(name);
         game_session::set_running(was_running);
         clear_all_state();
     });
@@ -1485,7 +1651,7 @@ TEST_CASE("the server hears who plays and where", "[calculation][overmap][notes]
         return json{{"player", base64_encode(player)}, {"dimension", dimension}};
     };
 
-    you.set_save_id("First");
+    switch_character("First");
     {
         const auto server = scripted_server(listen);
         boundary();

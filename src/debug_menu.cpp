@@ -55,8 +55,10 @@
 #include "npc_class.h"
 #include "options.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/omdata.h"
 #include "overmap/overmap.h"
+#include "overmap/overmap_notes.h"
 #include "overmap/overmap_special.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
@@ -1529,15 +1531,19 @@ void debug()
             break;
 
         case DEBUG_REVEAL_MAP: {
-            auto &cur_om = g->get_cur_om();
+            const auto person = overmap_notes::person_request{};
+            const auto &cur_om = g->get_cur_om();
+            auto found = overmap_notes::discovery( get_overmapbuffer( cur_om.get_dimension_id() ) );
             for( int i = 0; i < OMAPX; i++ ) {
                 for( int j = 0; j < OMAPY; j++ ) {
                     for( int k = -OVERMAP_DEPTH; k <= OVERMAP_HEIGHT; k++ ) {
-                        cur_om.seen( { i, j, k } ) = true;
+                        found.mark( project_combine( cur_om.pos(), tripoint_om_omt( i, j, k ) ), true );
                     }
                 }
             }
-            add_msg( m_good, _( "Current overmap revealed." ) );
+            if( !found.commit().refused ) {
+                add_msg( m_good, _( "Current overmap revealed." ) );
+            }
         }
         break;
 

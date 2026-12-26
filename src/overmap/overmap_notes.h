@@ -51,11 +51,16 @@ private:
 /// if a person_request is held. Any thread may call it.
 auto change(const copy& notes, const change_request& wanted) -> void;
 
-/// Make what changed notes need and the world lacks, at the start of a save of all overmaps. Only
-/// the game can make a seen document, and the server refuses a save that lacks one. An overmap that
-/// the world has not got is made for the save. A saved one that is not loaded stays so: its seen
-/// document needs no terrain and is written here.
+/// Make the changed overmaps that the world has not got, at the start of a save of all overmaps. A
+/// saved one that is not loaded stays so.
 auto write_unsaved() -> void;
+
+/// Write the seen documents that changed overmaps need and this save lacks, right before its
+/// commit. Only the game can make one, and the server refuses a save without it. A save of a part
+/// of the world lacks them, and drawing the map during a save can show new land. The overmaps still
+/// count as changed: the commit can fail, and the terrain can wait for the next save of all
+/// overmaps.
+auto complete_save(world& saving) -> void;
 
 /// A new game drops the overmaps of a failed start. Make the server forget the notes of this
 /// character in `dimension` that are not saved.

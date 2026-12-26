@@ -1,9 +1,11 @@
+#include "avatar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
@@ -73,4 +75,32 @@ TEST_CASE("a vehicle keeps its rock square from turning into a vein", "[overmap]
 
     here.destroy_vehicle(veh);
     CHECK(becomes_vein(place));
+}
+
+/// Defense mode, the tutorial and the debug menu lay out a whole overmap at once, which made no ore
+/// before the server kept what is seen. Marks unseen rock many times, both ways, and it must stay
+/// rock.
+TEST_CASE("marking rock without a look makes no ore", "[overmap]") {
+    clear_all_state();
+    auto& overmaps = ACTIVE_OVERMAP_BUFFER;
+    const auto place = get_avatar().abs_omt_pos() + tripoint_rel_omt(30, 0, -2);
+    const auto before = overmaps.ter(place);
+    const auto was_seen = overmaps.seen(place);
+    const auto mark = [&](const bool seen) {
+        auto found = overmap_notes::discovery(overmaps);
+        found.mark(place, seen);
+        found.commit();
+    };
+    const auto cleanup = on_out_of_scope([&] {
+        mark(was_seen);
+        overmaps.ter_set(place, before);
+    });
+    mark(false);
+    overmaps.ter_set(place, oter_id("empty_rock"));
+
+    for (auto i = 0; i < 1500; ++i) { mark(false); }
+    mark(true);
+
+    CHECK(overmaps.seen(place));
+    CHECK(overmaps.ter(place) == oter_id("empty_rock"));
 }

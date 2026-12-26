@@ -590,6 +590,8 @@ auto world::allow_saves() -> void
 void world::release_player_db()
 {
     request( "world.release_player", {{ "player", player_path() }} );
+    // The server dropped what this character had not saved, and what it had read.
+    overmap_notes::forget_changed();
 }
 
 auto world::rename_player( const std::string &from, const std::string &to ) -> bool
@@ -632,6 +634,10 @@ int64_t world::commit_save_tx()
     }
     auto packed = json{};
     try {
+        // The changed overmaps are those of the open world.
+        if( opened_world == this ) {
+            overmap_notes::complete_save( *this );
+        }
         packed = request( "world.commit", {{ "save", save_number }} ).result.value( "packed", json{} );
     } catch( ... ) {
         rollback_save_tx();

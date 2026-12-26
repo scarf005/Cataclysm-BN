@@ -14,6 +14,7 @@
 #include "mongroup.h"
 #include "npc.h"
 #include "output.h"
+#include "overmap/discovery.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <map>
@@ -452,7 +454,7 @@ TEST_CASE("a renamed character does not show the other one's notes", "[overmap][
     const auto dim = own_dimension("renamed");
     constexpr auto third = tripoint_abs_omt(14, 20, 0);
 
-    get_avatar().set_save_id(theirs);
+    switch_character(theirs);
     dim.buffer().add_note(second, "saved by the other");
     dim.save(second);
     dim.buffer().add_note(third, "not saved by the other");
@@ -495,12 +497,12 @@ TEST_CASE("a second character's note moves nothing over a border", "[overmap][no
     };
     const auto forget = [&] { unload_overmapbuffer_dimension(dim); };
     const auto cleanup = on_out_of_scope([&] {
-        you.set_save_id(old_id);
-        forget_overmaps();
+        // The way home saves what this character found in the pocket, so nobody else can take it.
         if (travelling) {
-            g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin);
+            CHECK(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin));
             g->delete_dimension(pocket);
         }
+        switch_character(old_id);
     });
 
     // Two groups and an NPC of the first overmap stand over its border before the neighbour exists.
@@ -689,11 +691,14 @@ TEST_CASE(
     world->read_overmap_player_visibility(dim.id.str(), pos, contents(seen));
     CHECK_THAT(seen, Catch::Matchers::Contains("theirs"));
     CHECK_THAT(seen, !Catch::Matchers::Contains("cache"));
+    // The server had what B has seen, so a dropped overmap did not take it along.
+    CHECK(nlohmann::json::parse(seen.substr(seen.find('\n'))).at("visible").at(OVERMAP_DEPTH).dump()
+          == "[[false,3612],[true,1],[false,28787]]");
     get_avatar().set_save_id(old_id);
     auto first_after = std::string{};
     world->read_overmap_player_visibility(dim.id.str(), pos, contents(first_after));
     CHECK(first_after == first_seen);
-    // What B has seen of a loaded overmap is saved. A dropped one took it along, unsaved.
+    // The terrain of a dropped one is still damaged.
     if (!dropped) {
         get_avatar().set_save_id(second_id);
         dim.reopen(second);
@@ -724,8 +729,8 @@ TEST_CASE("exploration marks and notes survive a region reload", "[overmap][note
     CHECK(dim.buffer().note(first) == "return");
 }
 
-/// The server reads what was seen, and the game still writes it. Every reload must show the last
-/// save, not what the server read before it, and nothing of another character.
+/// The server holds what was seen, and the game still writes its copy. Every reload after a save
+/// must show the last change, and nothing of another character.
 TEST_CASE("seen squares are read again after each save", "[overmap][notes][save]") {
     clear_all_state();
     const auto old_id = get_avatar().get_save_id();
@@ -748,6 +753,179 @@ TEST_CASE("seen squares are read again after each save", "[overmap][notes][save]
     get_avatar().set_save_id("notes_seen" + get_pid_string());
     dim.reopen(first);
     CHECK_FALSE(dim.buffer().seen(second));
+}
+
+/// Travel can drop an overmap before a save. The land that was shown or hidden on it must be the
+/// same after each reload, before the first save and after it, and must not take the note along.
+TEST_CASE("discoveries survive reloads without a save", "[overmap][notes][seen][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("unsaved_seen");
+    dim.buffer().add_note(first, "cache");
+    const auto check = [&](const tripoint_abs_omt& seen, const tripoint_abs_omt& hidden) {
+        for (auto i = 0; i < 2; ++i) {
+            dim.reopen(first);
+            CHECK(dim.buffer().seen(seen));
+            CHECK_FALSE(dim.buffer().seen(hidden));
+            CHECK(dim.buffer().note(first) == "cache");
+        }
+    };
+    dim.buffer().set_seen(first, true);
+    check(first, second);
+    dim.buffer().set_seen(second, true);
+    dim.buffer().set_seen(first, false);
+    check(second, first);
+    dim.save(first);
+    check(second, first);
+    dim.buffer().set_seen(first, true);
+    dim.buffer().set_seen(second, false);
+    check(first, second);
+    dim.save(first);
+    check(first, second);
+}
+
+/// The overmap may leave memory before the save, which then has to write what was seen without it.
+TEST_CASE("a discovery on a forgotten overmap is saved", "[overmap][notes][seen][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("forgotten_seen");
+    dim.buffer().set_seen(first, true);
+    dim.forget();
+
+    auto saved = false;
+    const auto errors = capture_debugmsg_during([&] { saved = g->save(false); });
+
+    CHECK(errors == "");
+    REQUIRE(saved);
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
+}
+
+/// Drawing the map during a save can show new land after the overmap was written. The copy in the
+/// save is old then, and must not hide the land again, neither at once nor after the next save.
+TEST_CASE("a discovery during a save is kept", "[overmap][notes][seen][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("saving_seen");
+    dim.buffer().set_seen(first, true);
+    auto* const world = g->get_active_world();
+    world->start_save_tx();
+    dim.buffer().get_om_global(first).om->save(dim.id);
+    dim.buffer().set_seen(second, true);
+    CHECK(dim.buffer().seen(second));
+    world->commit_save_tx();
+
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
+    CHECK(dim.buffer().seen(second));
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
+    CHECK(dim.buffer().seen(second));
+}
+
+/// The save name can change while overmaps are in memory. The first discovery of the new character
+/// must be recorded, and must not bring along what the other one saw.
+TEST_CASE("a discovery belongs to the character of now", "[overmap][notes][seen]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto name = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(name); });
+    const auto dim = own_dimension("owner_seen");
+    dim.buffer().set_seen(first, true);
+
+    you.set_save_id("notes_owner" + get_pid_string());
+    CHECK(dim.buffer().reveal(second, 0));
+    for (auto i = 0; i < 2; ++i) {
+        CHECK_FALSE(dim.buffer().seen(first));
+        CHECK(dim.buffer().seen(second));
+        dim.reopen(first);
+    }
+
+    you.set_save_id(name);
+    CHECK(dim.buffer().reveal(first, 1));
+    CHECK_FALSE(dim.buffer().seen(second));
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
+    CHECK_FALSE(dim.buffer().seen(second));
+}
+
+/// An area can reach over a border, and only its new squares count. Reveals the same area twice,
+/// and then with a filter that takes nothing.
+TEST_CASE("an area is revealed over a border", "[overmap][notes][seen]") {
+    clear_all_state();
+    const auto dim = own_dimension("border_seen");
+    constexpr auto corner = tripoint_abs_omt(OMAPX, 20, 0);
+    const auto west = corner + point_west;
+    const auto nothing = [](const oter_id&) { return false; };
+    CHECK_FALSE(dim.buffer().reveal(corner, 1, nothing));
+    CHECK_FALSE(dim.buffer().seen(corner));
+    CHECK(dim.buffer().reveal(corner, 1));
+    CHECK_FALSE(dim.buffer().reveal(corner, 1));
+    dim.forget();
+    for (const auto& at : {corner, west}) {
+        CAPTURE(at);
+        dim.buffer().get_om_global(at);
+        CHECK(dim.buffer().seen(at));
+    }
+    CHECK_FALSE(dim.buffer().seen(west + point_west));
+}
+
+/// The server takes 32768 runs at most in one request. Every other square of three levels makes
+/// 48600, so the change needs two, and every square must arrive.
+TEST_CASE("a discovery of very many runs goes in parts", "[overmap][notes][seen]") {
+    clear_all_state();
+    const auto dim = own_dimension("many_seen");
+    const auto each = [](const std::function<void(const tripoint_abs_omt&)>& act) {
+        for (const auto z : {-1, 0, 1}) {
+            for (const auto x : std::views::iota(0, OMAPX)) {
+                for (const auto y : std::views::iota(0, OMAPY)) { act(tripoint_abs_omt(x, y, z)); }
+            }
+        }
+    };
+    auto found = overmap_notes::discovery(dim.buffer());
+    each([&](const tripoint_abs_omt& at) {
+        if (at.x() % 2 == 0) { found.mark(at, true); }
+    });
+    const auto result = found.commit();
+    CHECK_FALSE(result.refused);
+    CHECK(result.count == 3 * OMAPX * OMAPY / 2);
+
+    dim.reopen(first);
+    auto wrong = 0;
+    each([&](const tripoint_abs_omt& at) {
+        wrong += dim.buffer().seen(at) != (at.x() % 2 == 0) ? 1 : 0;
+    });
+    CHECK(wrong == 0);
+}
+
+/// An overmap that did not load is never saved, so nothing on it may look seen. A walk over it
+/// makes a discovery in each step, and only the first one may wait for a key.
+TEST_CASE("a discovery on an overmap that did not load is refused", "[overmap][notes][seen]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("unseen");
+    open_broken(dim.id, first);
+
+    auto shown = std::string{};
+    auto waits = 0;
+    auto revealed = true;
+    {
+        const auto screen = screen_guard{};
+        open_stack(
+            [&] {
+                dim.buffer().set_seen(first, true);
+                revealed = dim.buffer().reveal(first, 2);
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                ++waits;
+                shown += top_json().dump();
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
+    }
+
+    CHECK(waits == 1);
+    CHECK_THAT(shown, Catch::Matchers::Contains("What you have seen of the map was not changed"));
+    CHECK_THAT(shown, Catch::Matchers::Contains("could not be loaded"));
+    CHECK_FALSE(revealed);
+    CHECK_FALSE(dim.buffer().seen(first));
 }
 
 /// The server reads the masks byte by byte, so a wrong bit would show another square. Compares the
@@ -841,7 +1019,7 @@ struct lost_land {
     explicit lost_land(const own_dimension& dim): dim(dim) {
         {
             const auto at = dim.buffer().get_om_global(first);
-            at.om->seen(at.local) = true;
+            dim.buffer().set_seen(first, true);
             dim.buffer().toggle_explored(first);
             dim.buffer().toggle_path(first);
             at.om->add_extra(at.local, extra);
@@ -978,21 +1156,22 @@ TEST_CASE("an overmap made anew replaces a damaged seen document", "[overmap][no
 /// a blank view and a message, and everything else that the character had there stays.
 TEST_CASE("an overmap made anew loses only damaged seen squares", "[overmap][notes][save]") {
     clear_all_state();
+    const auto source = own_dimension("whole_squares");
     const auto dim = own_dimension("squares");
-    const auto land = lost_land(dim);
-    auto document = land.seen_document();
+    auto document = lost_land(source).seen_document();
     const auto from = document.find("\"visible\"");
     const auto to = document.find("\"explored\"");
     REQUIRE(from != std::string::npos);
     REQUIRE(to != std::string::npos);
     REQUIRE(from < to);
     document.replace(from, to - from, "\"visible\":[[[true,32400]]],");
-    auto* const world = g->get_active_world();
-    world->start_save_tx();
-    world->write_overmap_player_visibility(
+    leave_files(dim, {.seen = document});
+    // The server puts the squares that it knows into the document, which would repair it here.
+    auto saved = std::string{};
+    REQUIRE(g->get_active_world()->read_overmap_player_visibility(
         dim.id.str(), project_to<coords::om>(first.xy()),
-        [&](std::ostream& out) { out << document; });
-    world->commit_save_tx();
+        [&](std::istream& in) { saved.assign(std::istreambuf_iterator<char>(in), {}); }));
+    REQUIRE(saved == document);
 
     const auto check_rest = [&] {
         const auto at = dim.buffer().get_om_global(first);
