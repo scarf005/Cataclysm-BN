@@ -12,6 +12,7 @@
 #include "forked_process.h"
 #include "game.h"
 #include "game/mission.h"
+#include "game/start_rollback.h"
 #include "init.h"
 #include "item.h"
 #include "item_factory.h"
@@ -48,6 +49,8 @@
 #include <functional>
 #include <future>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <sqlite3.h>
 #include <sstream>
 #include <string>
@@ -56,7 +59,13 @@
 
 namespace {
 
-/// A dimension of one test with overmaps and squares of its own, gone with them at the end.
+/// The missions of the game, which people bring along.
+auto mission_ids() -> std::set<int> {
+    return mission::get_all_active() | std::views::transform(&mission::get_id)
+         | std::ranges::to<std::set>();
+}
+
+/// A dimension of one test with overmaps, squares and people of its own, gone with them at the end.
 struct worker_dimension {
     explicit worker_dimension(const std::string& name): id(name + get_pid_string()) {}
     worker_dimension(const worker_dimension&) = delete;
@@ -65,6 +74,7 @@ struct worker_dimension {
         unread_land::new_game();
         MAPBUFFER_REGISTRY.unload_dimension(id);
         unload_overmapbuffer_dimension(id);
+        keep_only_missions(missions);
         g->get_active_world()->delete_dimension_data(id.str());
         disable_mapgen = was_disabled;
     }
@@ -72,6 +82,7 @@ struct worker_dimension {
     auto squares() const -> mapbuffer& { return MAPBUFFER_REGISTRY.get(id); }
 
     dimension_id id;
+    std::set<int> missions = mission_ids();
     /// The tests of mapgen start with the maps of exp-server, which the others leave out.
     bool was_disabled = std::exchange(disable_mapgen, false);
 };
