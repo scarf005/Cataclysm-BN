@@ -125,7 +125,10 @@ auto captured_errors = std::ostringstream {};
 /** If true, debug messages will be captured,
  * used to test debugmsg calls in the unit tests
  */
-static bool capturing = false;
+static std::atomic<bool> capturing = false;
+/** Workers can report at the same time. Held only while the captured text is read or changed. A line
+ * of captured_log is written without it, because a message inside that line would lock it twice. */
+static std::mutex captured_mutex;
 /** сaptured debug messages */
 static std::string captured;
 static std::ostringstream captured_log;
@@ -209,6 +212,7 @@ std::string capture_debugmsg_during( const std::function<void()> &func )
 
 capture_debugmsg::capture_debugmsg()
 {
+    const auto lock = std::lock_guard( captured_mutex );
     capturing = true;
     captured = "";
     captured_log.str( "" );
@@ -218,6 +222,7 @@ capture_debugmsg::capture_debugmsg()
 std::string capture_debugmsg::dmsg()
 {
     capturing = false;
+    const auto lock = std::lock_guard( captured_mutex );
     return captured + captured_log.str();
 }
 
@@ -603,7 +608,7 @@ scoped_state::scoped_state() : saved_( std::make_unique<saved_state>() )
     saved_->workers.swap( g_worker_thread_prompts );
     saved_->buffering = buffering_debugmsgs.exchange( false );
     saved_->error = error_observed.exchange( false );
-    saved_->capture = std::exchange( capturing, false );
+    saved_->capture = capturing.exchange( false );
     saved_->suppress = std::exchange( dont_debugmsg, false );
     saved_->testing = std::exchange( test_mode, false );
     saved_->levels = debugLevel;
@@ -641,6 +646,7 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
     assert( funcname != nullptr );
 
     if( capturing ) {
+        const auto lock = std::lock_guard( captured_mutex );
         captured += text;
     } else {
         if( !rep_folder.test( filename, line, funcname, text ) ) {

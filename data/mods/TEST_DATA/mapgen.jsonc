@@ -84,6 +84,7 @@
     "object": {
       "fill_ter": "t_floor",
       "place_npcs": [{ "class": "test_mission_giver", "x": 5, "y": 5 }],
+      "place_items": [{ "item": "rock", "chance": 100, "x": 20, "y": 20 }],
       "place_zones": [{ "type": "NPC_NO_INVESTIGATE", "faction": "test_faction", "x": [3, 8], "y": [3, 8] }],
     },
   },

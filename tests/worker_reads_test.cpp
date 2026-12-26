@@ -128,6 +128,10 @@ auto set_terrain(overmapbuffer& buffer, const tripoint_abs_omt& pos, const std::
     buffer.ter_set(pos, turned.is_valid() ? turned.id() : oter_str_id(name).id());
 }
 
+/// Terrain with one map, which always has one person and a zone. Which of several maps a square
+/// gets depends on the name of the dimension, and so on the process.
+constexpr auto one_person = "test_start_people";
+
 /// The people on a square.
 auto people_at(overmapbuffer& buffer, const tripoint_abs_omt& pos) -> std::vector<character_id> {
     auto found = std::vector<character_id>{};
@@ -345,12 +349,12 @@ TEST_CASE("a stopped lazy job makes its square once", "[mapgen][thread_pool]") {
     };
     for (const auto x : {20, 40, 60, 80}) {
         prepare_worker_reads(dim.overmaps(), place(x));
-        set_terrain(dim.overmaps(), place(x), "moonshine_still");
+        set_terrain(dim.overmaps(), place(x), one_person);
     }
     auto& zones = zone_manager::get_manager();
     const auto counts = [&] {
         return std::pair{dim.overmaps().get_overmap_npcs().size(),
-                         zones.get_zones(faction_id("no_faction")).size()};
+                         zones.get_zones(faction_id("test_faction")).size()};
     };
     using access = submap_load_manager_test_access;
 
@@ -390,7 +394,7 @@ TEST_CASE("a square with people is as old as its job", "[mapgen][thread_pool]") 
         const auto dim = worker_dimension("age");
         const auto turn = restore_on_out_of_scope<time_point>(calendar::turn);
         prepare_worker_reads(dim.overmaps(), pos);
-        set_terrain(dim.overmaps(), pos, "moonshine_still");
+        set_terrain(dim.overmaps(), pos, one_person);
         if (as_job) {
             REQUIRE(access::start(dim.id, pos));
             REQUIRE(access::ends(dim.id, pos, std::chrono::seconds(60)));
@@ -419,7 +423,7 @@ TEST_CASE("people get the same ids whichever map job ends first", "[mapgen][thre
     };
     for (const auto& pos : places) {
         prepare_worker_reads(dim.overmaps(), pos);
-        set_terrain(dim.overmaps(), pos, "moonshine_still");
+        set_terrain(dim.overmaps(), pos, one_person);
     }
     using access = submap_load_manager_test_access;
     for (const auto at : {first, 1 - first}) {
@@ -447,7 +451,7 @@ TEST_CASE("a pool without workers leaves a job for the loader as well", "[mapgen
     prepare_worker_reads(dim.overmaps(), field);
     prepare_worker_reads(dim.overmaps(), still);
     set_terrain(dim.overmaps(), field, "field");
-    set_terrain(dim.overmaps(), still, "moonshine_still");
+    set_terrain(dim.overmaps(), still, one_person);
     using access = submap_load_manager_test_access;
 
     REQUIRE(access::start(dim.id, field));
@@ -470,7 +474,7 @@ TEST_CASE("a save takes the map jobs that are still open", "[mapgen][save][threa
     const auto dim = worker_dimension("open");
     const auto pos = project_combine(point_abs_om(76, 44), tripoint_om_omt(30, 30, 0));
     prepare_worker_reads(dim.overmaps(), pos);
-    set_terrain(dim.overmaps(), pos, "moonshine_still");
+    set_terrain(dim.overmaps(), pos, one_person);
     using access = submap_load_manager_test_access;
     REQUIRE(access::start(dim.id, pos));
 
@@ -604,7 +608,7 @@ TEST_CASE(
     const auto dim = worker_dimension("claimed");
     const auto pos = project_combine(point_abs_om(76, 40), tripoint_om_omt(30, 30, 0));
     prepare_worker_reads(dim.overmaps(), pos);
-    set_terrain(dim.overmaps(), pos, "moonshine_still");
+    set_terrain(dim.overmaps(), pos, one_person);
     using access = submap_load_manager_test_access;
     const auto before = dim.overmaps().get_overmap_npcs().size();
 
