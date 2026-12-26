@@ -487,6 +487,9 @@ TEST_CASE(
     fresh_avatar();
     auto terminal = computer("Test Terminal", 3);
     const auto guard = screen_guard{};
+    // Each leads to a wait for a key, whether or not the hack succeeds.
+    const auto answer = GENERATE(as<std::string>{}, "NO", "YES");
+    CAPTURE(answer);
     auto stage = 0;
     open_stack([&] { computer_session(terminal).use(); },
                [&](const snapshot_t&, const ec::screen_view& screen) {
@@ -500,7 +503,7 @@ TEST_CASE(
                        CHECK(offers(screen, "NO"));
                        // One window shows the terminal, not the question and a copy below it.
                        CHECK(terminals() == 1);
-                       return run_action("NO");
+                       return run_action(answer);
                    }
                    // The terminal is back once the question is answered.
                    CHECK(terminals() == 1);
@@ -539,6 +542,7 @@ TEST_CASE(
                    }
                    return run_action("QUIT");
                });
+    CHECK(stage >= 1);
 }
 
 /// Cancel a multiline console edit. The console must show the draft again without executing it.
