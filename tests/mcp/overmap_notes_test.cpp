@@ -396,9 +396,12 @@ TEST_CASE("the save does not read a seen document to find it", "[overmap][notes]
     CHECK(capture_debugmsg_during([] { overmap_notes::write_unsaved(); }) == "");
 }
 
-/// The server cannot read these notes. Its overmap is then never saved, or the server would
-/// refuse the whole save and the player could not save at all.
+/// The server cannot read these notes or seen squares. Their overmap is then never saved, or the
+/// server would refuse the whole save, and a blank map would replace what the player saw.
 TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
+    const auto member =
+        GENERATE(as<std::string>(), R"("notes":[5])", R"("visible":[[[true,32400]]])");
+    CAPTURE(member);
     clear_all_state();
     const auto source = own_dimension("readable");
     const auto dim = own_dimension("unreadable");
@@ -413,7 +416,7 @@ TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
     REQUIRE(world->read_overmap(source.id.str(), pos, [&](std::istream& in) {
         land = text_of(in);
     }));
-    const auto broken = std::string("# version 33\n{\"notes\":[5]}");
+    const auto broken = "# version 33\n{" + member + "}";
     world->start_save_tx();
     world->write_overmap(dim.id.str(), pos, [&](std::ostream& out) { out << land; });
     world->write_overmap_player_visibility(dim.id.str(), pos, [&](std::ostream& out) {
@@ -717,6 +720,32 @@ TEST_CASE("exploration marks and notes survive a region reload", "[overmap][note
     CHECK(dim.buffer().note(first) == "return");
 }
 
+/// The server reads what was seen, and the game still writes it. Every reload must show the last
+/// save, not what the server read before it, and nothing of another character.
+TEST_CASE("seen squares are read again after each save", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto old_id = get_avatar().get_save_id();
+    const auto restore = on_out_of_scope([&] { get_avatar().set_save_id(old_id); });
+    const auto dim = own_dimension("seen");
+    // Not on the diagonal, so that swapped rows and columns show.
+    dim.buffer().set_seen(first, true);
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
+    CHECK_FALSE(dim.buffer().seen(second));
+
+    dim.buffer().set_seen(first, false);
+    dim.buffer().set_seen(second, true);
+    dim.save(first);
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().seen(first));
+    CHECK(dim.buffer().seen(second));
+
+    get_avatar().set_save_id("notes_seen" + get_pid_string());
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().seen(second));
+}
+
 namespace {
 
 /// The first character of a world saw parts of an overmap whose terrain the save then lost.
@@ -832,6 +861,47 @@ TEST_CASE("an overmap made anew replaces a damaged seen document", "[overmap][no
     dim.save(first);
     dim.reopen(first);
     CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
+    CHECK(dim.buffer().seen(second));
+}
+
+/// Only the seen squares of the document are damaged, and the land is lost. The new land opens with
+/// a blank view and a message, and everything else that the character had there stays.
+TEST_CASE("an overmap made anew loses only damaged seen squares", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("squares");
+    const auto land = lost_land(dim);
+    auto document = land.seen_document();
+    const auto from = document.find("\"visible\"");
+    const auto to = document.find("\"explored\"");
+    REQUIRE(from != std::string::npos);
+    REQUIRE(to != std::string::npos);
+    REQUIRE(from < to);
+    document.replace(from, to - from, "\"visible\":[[[true,32400]]],");
+    auto* const world = g->get_active_world();
+    world->start_save_tx();
+    world->write_overmap_player_visibility(
+        dim.id.str(), project_to<coords::om>(first.xy()),
+        [&](std::ostream& out) { out << document; });
+    world->commit_save_tx();
+
+    const auto check_rest = [&] {
+        const auto at = dim.buffer().get_om_global(first);
+        CHECK_FALSE(at.om->failed_to_load());
+        CHECK_FALSE(at.om->seen(at.local));
+        CHECK(at.om->explored(at.local));
+        CHECK(at.om->path(at.local));
+        CHECK(at.om->has_extra(at.local));
+        CHECK(at.om->note(at.local) == "cache");
+    };
+    const auto told = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
+    CHECK_THAT(told, Catch::Matchers::Contains("is lost"));
+    check_rest();
+
+    // The save replaces the damaged squares, so nothing is told again.
+    dim.buffer().set_seen(second, true);
+    dim.save(first);
+    CHECK(capture_debugmsg_during([&] { dim.reopen(first); }) == "");
+    check_rest();
     CHECK(dim.buffer().seen(second));
 }
 

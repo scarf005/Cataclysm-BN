@@ -170,7 +170,10 @@ private:
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
                 : request.at("method") == "notes.read"
-                    ? line_of(request, {{"result", {{"levels", no_notes}, {"explored", no_marks}}}})
+                    ? line_of(
+                          request,
+                          {{"result",
+                            {{"levels", no_notes}, {"explored", no_marks}, {"visible", no_marks}}}})
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);

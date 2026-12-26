@@ -71,23 +71,23 @@ auto level_of(const nlohmann::json& list) -> std::vector<om_note> {
 }
 
 /// The compact runs follow rows, but a layer stores columns.
-auto read_explored(map_layer& layer, const nlohmann::json& runs) -> void {
-    if (!runs.is_array()) { throw std::runtime_error("invalid exploration layer"); }
+auto read_squares(bool (&squares)[OMAPX][OMAPY], const nlohmann::json& runs) -> void {
+    if (!runs.is_array()) { throw std::runtime_error("invalid map layer"); }
     auto next = std::uint64_t{0};
     for (const auto& run : runs) {
         if (!run.is_array() || run.size() != 2 || !run[0].is_boolean()
             || !run[1].is_number_unsigned()) {
-            throw std::runtime_error("invalid exploration run");
+            throw std::runtime_error("invalid map layer run");
         }
         const auto count = run[1].get<std::uint64_t>();
         if (count == 0 || count > OMAPX * OMAPY - next) {
-            throw std::runtime_error("invalid exploration run length");
+            throw std::runtime_error("invalid map layer run length");
         }
         const auto end = next + count;
         const auto value = run[0].get<bool>();
-        for (; next < end; ++next) { layer.explored[next % OMAPX][next / OMAPX] = value; }
+        for (; next < end; ++next) { squares[next % OMAPX][next / OMAPX] = value; }
     }
-    if (next != OMAPX * OMAPY) { throw std::runtime_error("incomplete exploration layer"); }
+    if (next != OMAPX * OMAPY) { throw std::runtime_error("incomplete map layer"); }
 }
 
 /// The cached layer supplies map reads and searches. Only the server can authorize a change.
@@ -148,22 +148,38 @@ person_request::person_request(): outer(std::exchange(by_person, true)) {}
 
 person_request::~person_request() { by_person = outer; }
 
+/// Also takes the exploration marks and the seen squares. The latter are as the last save has them,
+/// so only an overmap that was just made may ask.
 auto read(const copy& notes) -> void {
-    const auto lock = std::lock_guard(copy_lock);
+    auto lock = std::unique_lock(copy_lock);
     const auto answer = g->get_active_world()->request(
         "notes.read",
         {{"player", player()},
          {"dimension", notes.dimension.str()},
          {"overmap", {notes.pos.x(), notes.pos.y()}},
-         {"exploration", true}});
+         {"exploration", true},
+         {"discovery", true}});
     const auto& levels = answer.result.at("levels");
     const auto& explored = answer.result.at("explored");
-    if (!explored.is_array() || explored.size() != notes.layers.size()) {
-        throw std::runtime_error("invalid exploration layers");
+    const auto& visible = answer.result.at("visible");
+    for (const auto* const layers : {&explored, &visible}) {
+        if (!layers->is_array() || layers->size() != notes.layers.size()) {
+            throw std::runtime_error("invalid map layers");
+        }
     }
     for (auto i = size_t{0}; i < notes.layers.size(); ++i) {
         notes.layers[i].notes = level_of(levels.at(i));
-        read_explored(notes.layers[i], explored.at(i));
+        read_squares(notes.layers[i].explored, explored.at(i));
+        read_squares(notes.layers[i].visible, visible.at(i));
+    }
+    // The server gave up damaged squares and kept the rest: the land is lost too, or the world has
+    // loose files. The save keeps a copy of the original. In any other world the server refuses the
+    // request, and the overmap never replaces the document.
+    const auto warning = answer.result.value("discovery_warning", std::string{});
+    // The message can wait for a key, and other threads need the lock.
+    lock.unlock();
+    if (!warning.empty()) {
+        debugmsg("what was seen of overmap %s is lost: %s", notes.pos.to_string(), warning);
     }
 }
 

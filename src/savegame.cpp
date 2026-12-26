@@ -887,15 +887,7 @@ void overmap::unserialize_view( std::istream &fin, const std::string &file_path 
     jsin.start_object();
     while( !jsin.end_object() ) {
         const std::string name = jsin.get_member_name();
-        if( name == "visible" ) {
-            jsin.start_array();
-            for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-                jsin.start_array();
-                unserialize_array_from_compacted_sequence( jsin, layer[z].visible );
-                jsin.end_array();
-            }
-            jsin.end_array();
-        } else if( name == "path" ) {
+        if( name == "path" ) {
             jsin.start_array();
             for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
                 jsin.start_array();
@@ -903,8 +895,8 @@ void overmap::unserialize_view( std::istream &fin, const std::string &file_path 
                 jsin.end_array();
             }
             jsin.end_array();
-        } else if( name == "notes" || name == "explored" ) {
-            // exp-server reads them. The game only writes its copy, which the server compares.
+        } else if( name == "notes" || name == "explored" || name == "visible" ) {
+            // exp-server reads them for overmap::read_notes. The game only writes its copy.
             jsin.skip_value();
         } else if( name == "extras" ) {
             jsin.start_array();
