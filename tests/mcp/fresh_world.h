@@ -1,5 +1,6 @@
 #pragma once
 
+#include "coordinates.h"
 #include "world.h"
 #include "worldfactory.h"
 
@@ -12,6 +13,11 @@ auto forget_overmaps() -> void;
 /// Play another character of the active world. The one of now is released as in a death, so what it
 /// has not saved is gone, and no overmap of it stays in memory.
 auto switch_character(const std::string& save_id) -> void;
+
+/// Let the avatar discover the land under it, and return the place. In every real game the start
+/// does so. Call it after the avatar gets a save id and before its first save, because a save has
+/// only what this character has seen, and a load warns if that is missing.
+auto see_own_land() -> tripoint_abs_omt;
 
 /// Close the active world as the main menu does, call `during`, and open the world again. Closing
 /// drops the options that the data sets, such as the stamina of the player, and the game reads them

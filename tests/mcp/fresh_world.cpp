@@ -1,6 +1,7 @@
 #include "fresh_world.h"
 
 #include "avatar.h"
+#include "catch/catch.hpp"
 #include "coordinates.h"
 #include "filesystem.h"
 #include "game.h"
@@ -23,6 +24,14 @@ auto switch_character(const std::string& save_id) -> void {
     g->get_active_world()->release_player_db();
     forget_overmaps();
     get_avatar().set_save_id(save_id);
+}
+
+auto see_own_land() -> tripoint_abs_omt {
+    const auto land = get_avatar().abs_omt_pos();
+    auto& overmaps = get_overmapbuffer(g->get_current_dimension_id());
+    overmaps.set_seen(land, true);
+    REQUIRE(overmaps.seen(land));
+    return land;
 }
 
 auto save_empty_overmaps_around_start() -> void {

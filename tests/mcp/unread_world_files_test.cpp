@@ -109,6 +109,7 @@ struct saved_game {
         : place(format) {
         get_avatar().set_save_id("unread_" + get_pid_string());
         get_avatar().name = "saved";
+        see_own_land();
         REQUIRE(g->save(false));
     }
     saved_game(const saved_game&) = delete;

@@ -661,6 +661,7 @@ TEST_CASE("another character of the world does not see the map of the first", "[
     const auto first = get_avatar().get_save_id();
     const auto second = "second" + get_pid_string();
     get_avatar().set_save_id(second);
+    see_own_land();
     REQUIRE(g->save(false));
     get_avatar().set_save_id(first);
     get_overmapbuffer(dimension_id()).set_seen(at, true);

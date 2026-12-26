@@ -632,10 +632,8 @@ TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save
         // Before the name changes, because the avatar has no save id and its name stands for it.
         switch_character("Kestrel");
         get_avatar().name = "Kestrel";
-        // As in every real game, the character has seen land. The load warns if the save lacks it.
-        const auto land = get_avatar().abs_omt_pos();
-        REQUIRE_FALSE(get_overmapbuffer(dimension_id()).seen(land));
-        get_overmapbuffer(dimension_id()).set_seen(land, true);
+        REQUIRE_FALSE(get_overmapbuffer(dimension_id()).seen(get_avatar().abs_omt_pos()));
+        const auto land = see_own_land();
         REQUIRE(g->save(false));
         // Only what is in the save comes back.
         forget_overmaps();
@@ -858,6 +856,7 @@ two_left_worlds::two_left_worlds() {
     get_map().furn_set(marker_place(), furn_str_id("f_chair"));
     get_avatar().name = "Bree";
     get_avatar().set_save_id("Bree");
+    see_own_land();
     REQUIRE(g->save(false));
     format_world::open(*first);
     disable_mapgen = false;
@@ -870,6 +869,7 @@ two_left_worlds::two_left_worlds() {
     home = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
     get_avatar().name = "Robin";
     get_avatar().set_save_id("Robin");
+    see_own_land();
     REQUIRE(g->save(false));
     // Kestrel makes the journey, because the land seen on arrival belongs to who travels.
     switch_character("Kestrel");

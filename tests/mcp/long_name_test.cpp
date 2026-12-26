@@ -169,6 +169,7 @@ TEST_CASE("a character with a long name is saved and opens again", "[save][load]
         new_avatar();
         get_avatar().name = name;
         get_avatar().set_save_id(name);
+        see_own_land();
         get_avatar().cash = 4321;
         REQUIRE(g->save(false));
         get_avatar().cash = 0;

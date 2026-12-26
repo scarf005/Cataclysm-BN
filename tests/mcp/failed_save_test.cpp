@@ -235,6 +235,7 @@ TEST_CASE("a character whose name starts with a number sign lives on", "[save][l
     const auto name = std::string("#Annie");
     switch_character(name);
     g->u.name = name;
+    see_own_land();
     REQUIRE(g->save(false));
     clear_creatures();
     REQUIRE(g->load(save_t::from_save_id(name)));
