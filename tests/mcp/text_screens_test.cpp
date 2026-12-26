@@ -509,6 +509,38 @@ TEST_CASE(
     CHECK(stage == 2);
 }
 
+/// The lines a computer waits on a key with, such as its notes and logs, reach a client too.
+TEST_CASE(
+    "a computer's wait for a key publishes the terminal",
+    "[text_screens][engine_client_component]") {
+    fresh_avatar();
+    auto terminal = computer("Test Terminal", 0);
+    const auto guard = screen_guard{};
+    auto stage = 0;
+    open_stack([&] { computer_session(terminal).use(); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   if (stage++ == 0) {
+                       CHECK(screen.kind == "any_key");
+                       // A client draws the screens below the wait too.
+                       const auto state = ec::capture_boundary(
+                           {.epoch = "epoch:test",
+                            .ready = {.phase = "waiting_for_input",
+                                      .accepts_interaction_commands = true,
+                                      .accepts_registered_actions = true}});
+                       REQUIRE(state.has_value());
+                       const auto stack = ec::interaction_stack(*state);
+                       const auto below = std::ranges::find(stack, "computer",
+                                                            &ec::screen_view::kind);
+                       REQUIRE(below != stack.end());
+                       CHECK(below->title == "Test Terminal");
+                       const auto& text = body_of<ec::text_body>(*below, "computer:terminal");
+                       CHECK(text.markup.find("Login successful") != std::string::npos);
+                       return input_event(' ', input_event_t::keyboard);
+                   }
+                   return run_action("QUIT");
+               });
+}
+
 /// Cancel a multiline console edit. The console must show the draft again without executing it.
 TEST_CASE("the Lua console keeps a canceled draft", "[text_screens][engine_client_component]") {
     const auto guard = screen_guard{};
