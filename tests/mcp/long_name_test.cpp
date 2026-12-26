@@ -164,6 +164,8 @@ TEST_CASE("a character with a long name is saved and opens again", "[save][load]
     const auto cleanup = new_character{};
     const auto check = [](const std::string& name) {
         CAPTURE(name);
+        // While the avatar still has the old name, because its unsaved discoveries block this save.
+        switch_character(name);
         new_avatar();
         get_avatar().name = name;
         get_avatar().set_save_id(name);

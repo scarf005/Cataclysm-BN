@@ -11,9 +11,9 @@
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "help.h"
 #include "init.h"
 #include "json.h"
-#include "help.h"
 #include "main_menu.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -22,6 +22,8 @@
 #include "mod_manager.h"
 #include "mutation.h"
 #include "options_helpers.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
 #include "skill.h"
 #include "state_helpers.h"
@@ -627,8 +629,18 @@ TEST_CASE("the menu makes a template of a saved character", "[menu_screens][save
     CHECK(passes_in_own_process([] {
         const auto world = world_generator->active_world->info->world_name;
         disable_mapgen = false;
+        // Before the name changes, because the avatar has no save id and its name stands for it.
+        switch_character("Kestrel");
         get_avatar().name = "Kestrel";
+        // As in every real game, the character has seen land. The load warns if the save lacks it.
+        const auto land = get_avatar().abs_omt_pos();
+        REQUIRE_FALSE(get_overmapbuffer(dimension_id()).seen(land));
+        get_overmapbuffer(dimension_id()).set_seen(land, true);
         REQUIRE(g->save(false));
+        // Only what is in the save comes back.
+        forget_overmaps();
+        while_world_is_closed([] {});
+        REQUIRE(get_overmapbuffer(dimension_id()).seen(land));
         // As the menu does when it opens.
         world_generator->set_active_world(nullptr);
 
@@ -859,12 +871,13 @@ two_left_worlds::two_left_worlds() {
     get_avatar().name = "Robin";
     get_avatar().set_save_id("Robin");
     REQUIRE(g->save(false));
+    // Kestrel makes the journey, because the land seen on arrival belongs to who travels.
+    switch_character("Kestrel");
+    get_avatar().name = "Kestrel";
     REQUIRE(g->travel_to_dimension(
         other, world_type_id("default"), std::nullopt, player_reality_bubble_origin()));
     get_map().furn_set(marker_place(), furn_str_id("test_fluid_tank"));
     far = project_to<coords::omt>(map_local_to_abs(get_map(), marker_place()));
-    get_avatar().name = "Kestrel";
-    get_avatar().set_save_id("Kestrel");
     REQUIRE(g->save(false));
     REQUIRE(saved_square_has_marker(dimension_id(), home));
     REQUIRE(saved_square_has_marker(other, far));
@@ -969,9 +982,7 @@ TEST_CASE("a failed load leaves nothing of its world behind", "[menu_screens][sa
 }
 
 /// A tab and a row name one hotkey each, so the menu reads every other key as typed, as BN does.
-TEST_CASE(
-    "the main menu takes both cases of a hotkey",
-    "[menu_screens][engine_client_component]") {
+TEST_CASE("the main menu takes both cases of a hotkey", "[menu_screens][engine_client_component]") {
     const auto worlds = main_menu_worlds{};
     auto menu = main_menu{};
     auto stage = 0;
@@ -987,49 +998,48 @@ TEST_CASE(
         // The hotkey of Distractions, which the client names by its capital.
         {"d", ""},
     }};
-    open_stack(
-        [&] { CHECK_FALSE(menu.opening_screen()); },
-        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
-            const auto at = static_cast<size_t>(stage++);
-            if (at > 0 && at < steps.size()) {
-                CAPTURE(steps[at - 1].first);
-                CHECK(selected_tab(screen, "main_menu:tabs") == steps[at - 1].second);
-            }
-            if (at < steps.size()) {
-                return invoke_event(screen, "bn:key", {.text = steps[at].first});
-            }
-            if (at == steps.size()) {
-                CHECK(screen.kind == "distraction_manager");
-                return run_action("QUIT");
-            }
-            if (snapshot.context == "YESNO") { return choose(snapshot, yes_row); }
-            return invoke_event(screen, "bn:key", {.text = "q"});
-        });
+    open_stack([&] { CHECK_FALSE(menu.opening_screen()); },
+               [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                   const auto at = static_cast<size_t>(stage++);
+                   if (at > 0 && at < steps.size()) {
+                       CAPTURE(steps[at - 1].first);
+                       CHECK(selected_tab(screen, "main_menu:tabs") == steps[at - 1].second);
+                   }
+                   if (at < steps.size()) {
+                       return invoke_event(screen, "bn:key", {.text = steps[at].first});
+                   }
+                   if (at == steps.size()) {
+                       CHECK(screen.kind == "distraction_manager");
+                       return run_action("QUIT");
+                   }
+                   if (snapshot.context == "YESNO") { return choose(snapshot, yes_row); }
+                   return invoke_event(screen, "bn:key", {.text = "q"});
+               });
     CHECK(stage == static_cast<int>(steps.size()) + 3);
 }
 
 /// A client sends the small e as the choice of the Help tab, after which E and ? find it chosen.
-TEST_CASE("the help tab opens the help as its hotkey does", "[menu_screens][engine_client_component]") {
+TEST_CASE(
+    "the help tab opens the help as its hotkey does", "[menu_screens][engine_client_component]") {
     const auto worlds = main_menu_worlds{};
     get_help().load();
     auto menu = main_menu{};
     auto stage = 0;
-    open_stack(
-        [&] { CHECK_FALSE(menu.opening_screen()); },
-        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
-            switch (stage++) {
-                case 0:
-                    return invoke_event(screen, "main_menu:tab", {.row = "help"});
-                case 1:
-                    CHECK(screen.kind == "help");
-                    return run_action("QUIT");
-                case 2:
-                    CHECK(screen.kind == "main_menu");
-                    return invoke_event(screen, "bn:key", {.text = "q"});
-                default:
-                    REQUIRE(snapshot.context == "YESNO");
-                    return choose(snapshot, yes_row);
-            }
-        });
+    open_stack([&] { CHECK_FALSE(menu.opening_screen()); },
+               [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                   switch (stage++) {
+                       case 0:
+                           return invoke_event(screen, "main_menu:tab", {.row = "help"});
+                       case 1:
+                           CHECK(screen.kind == "help");
+                           return run_action("QUIT");
+                       case 2:
+                           CHECK(screen.kind == "main_menu");
+                           return invoke_event(screen, "bn:key", {.text = "q"});
+                       default:
+                           REQUIRE(snapshot.context == "YESNO");
+                           return choose(snapshot, yes_row);
+                   }
+               });
     CHECK(stage == 4);
 }
