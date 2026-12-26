@@ -140,8 +140,7 @@ TEST_CASE(
     const auto guard = screen_guard{};
     const auto key = GENERATE(as<std::string>{}, "h", "H", "q", "Q", "2");
     CAPTURE(key);
-    // The key of a topic that also quits shows the topic and leaves, as in BN.
-    const auto leaves = key == "q" || key == "Q";
+    // The key of a topic that also quits shows the topic and stays in the help, as in BN.
     auto stage = 0;
     open_stack(
         [] { get_help().display_help(); },
@@ -154,7 +153,6 @@ TEST_CASE(
                         CHECK_FALSE(std::ranges::contains(offered.keys, key));
                     }
                     const auto& rows = body_of<ec::list_body>(screen, "help:topics").rows;
-                    CHECK_FALSE(std::ranges::contains(rows, "q", &ec::row::hotkey));
                     return invoke_event(screen, "bn:key", {.text = key});
                 }
                 case 1:
@@ -165,7 +163,7 @@ TEST_CASE(
                     return run_action("QUIT");
             }
         });
-    CHECK(stage == (leaves ? 2 : 3));
+    CHECK(stage == 3);
 }
 
 /// The extended description shows its three targets as tabs over the text of the selected one;

@@ -136,11 +136,12 @@ void help::display_help()
     std::string action;
 
     // BN reads the key of a topic before the action bound to it, such as a step or QUIT. So no
-    // action is offered with such a key, and a client sends it as typed.
+    // action is offered with such a key, and a client sends it as typed. A code past ASCII, such
+    // as page down, is no topic key and must not be cut to one.
     const auto topic_keys = game_client::key_filter_scope( ctxt, [this]( const std::string &,
     const input_event & event ) {
-        return event.type != input_event_t::keyboard || std::ranges::none_of( hotkeys, [&](
-        const std::vector<std::string> &keys ) {
+        return event.type != input_event_t::keyboard || event.get_first_input() >= 0x80 ||
+        std::ranges::none_of( hotkeys, [&]( const std::vector<std::string> &keys ) {
             return std::ranges::contains( keys, std::string( 1, static_cast<char>( event.get_first_input() ) ) );
         } );
     } );
@@ -151,16 +152,11 @@ void help::display_help()
     {
         namespace ec = engine_client;
         auto rows = std::vector<ec::row> {};
-        const auto quits = ctxt.keys_bound_to( "QUIT" );
         for( const auto &[order, topic] : help_texts ) {
             const auto name = shortcut_text( c_light_blue, _( topic.first ) );
             const auto keys = order >= 0 &&
                               static_cast<size_t>( order ) < hotkeys.size() ? hotkeys[order] : std::vector<std::string> {};
-            // A topic whose key also quits is left to the typed key: BN shows it and leaves the help.
-            const auto leaves = std::ranges::any_of( keys, [&]( const std::string & key ) {
-                return key.size() == 1 && std::ranges::contains( quits, key.front() );
-            } );
-            rows.push_back( { .id = topic_id( order ), .label = remove_color_tags( name ), .hotkey = keys.empty() || leaves ? std::string{} : keys.front(), .markup = name } );
+            rows.push_back( { .id = topic_id( order ), .label = remove_color_tags( name ), .hotkey = keys.empty() ? std::string{} : keys.front(), .markup = name } );
         }
         return ec::screen_view{
             .title = trim( _( " HELP " ) ),
@@ -232,6 +228,8 @@ void help::display_help()
         for( size_t i = 0; i < hotkeys.size(); ++i ) {
             if( std::ranges::contains( hotkeys[i], sInput ) ) {
                 show_topic( i );
+                // BN stays in the help after a topic, also one whose key quits.
+                action = "CONFIRM";
                 break;
             }
         }
