@@ -822,7 +822,7 @@ TEST_CASE("the repair message says what becomes of a lost overmap", "[save]") {
              {"lost", lost},
              {"uncertain", nlohmann::json::array()}});
     };
-    const auto land = Catch::Matchers::Contains("The explored map of it stays.");
+    const auto land = Catch::Matchers::Contains("Its explored map is kept and shows again then.");
     CHECK_THAT(text(nlohmann::json::array({"maps/1.2.3/4.5.6.map", "o.0.-1"})), land);
     CHECK_THAT(text(nlohmann::json::array({"dimensions/pocket/o.0.0"})), land);
     CHECK_THAT(text(nlohmann::json::array({"dimensions/o.0.0/maps/4.5.6.map"})), !land);

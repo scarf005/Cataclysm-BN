@@ -190,7 +190,8 @@ auto world_news::repair_text( const json &repaired ) -> std::string
     const auto land = std::ranges::any_of( lost, []( const json & name ) {
         const auto &path = name.get_ref<const std::string &>();
         return path.substr( path.rfind( '/' ) + 1 ).starts_with( "o." );
-    } ) ? _( "\n\nThe land of a lost overmap is made anew.  The explored map of it stays." ) : "";
+    } ) ? _( "\n\nThe land of a lost overmap is made anew when you come near it.  Its explored map is kept and shows again then." )
+    : "";
     return string_format(
                _( "Damaged save file repaired:\n%1$s\n\nThe damaged file is kept in:\n%2$s" ),
                repaired.at( "file" ).get<std::string>(), repaired.at( "kept" ).get<std::string>() )
