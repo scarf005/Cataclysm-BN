@@ -202,6 +202,13 @@ int snake_game::start_game()
                 .root = ec::split( {
                     .id = "snake", .relation = "detail", .active = "snake:field", .children = std::move( parts ),
                 } ),
+                // Enter only ends the wait before the next step, as BN's does: its key and no button.
+                .affordances = {
+                    ec::invoke_affordance( {
+                        .id = "snake:step", .label = ctxt.get_action_name( "CONFIRM" ),
+                        .role = "edit", .covers = "CONFIRM"
+                    } )
+                },
                 .refresh_ms = over ? 0 : iGameSpeed,
             };
         },

@@ -288,6 +288,35 @@ TEST_CASE(
     CHECK(stage == std::ssize(turns) + 1);
 }
 
+/// Enter only ends the wait before the next step, so it is no button; its key still does that.
+TEST_CASE(
+    "snake steps early on Return without offering a confirm button",
+    "[minigame_screens][engine_client_component]") {
+    const auto guard = screen_guard{};
+    auto game = snake_game{};
+    const auto start = ec::grid_point{.x = FULL_SCREEN_WIDTH / 2, .y = FULL_SCREEN_HEIGHT / 2 - 1};
+    auto stage = 0;
+    open_stack([&] { game.start_game(); },
+               [&](const snapshot_t&, const ec::screen_view& screen) {
+                   if (stage++ == 0) {
+                       CHECK_FALSE(offers(screen, "CONFIRM"));
+                       const auto step = std::ranges::find(screen.affordances, "snake:step",
+                                                           &ec::affordance::id);
+                       REQUIRE(step != screen.affordances.end());
+                       // A client draws no button for this role.
+                       CHECK(step->role == "edit");
+                       CHECK(std::ranges::contains(step->keys, std::string{"RETURN"}));
+                       return invoke_event(screen, "snake:step");
+                   }
+                   const auto* const head =
+                       cell_at(grid_of(screen, "snake:field"), {.x = start.x + 1, .y = start.y});
+                   REQUIRE(head != nullptr);
+                   CHECK(head->color == string_from_color(c_white));
+                   return run_action("QUIT");
+               });
+    CHECK(stage == 2);
+}
+
 /// Sokoban used to publish only its drawn terminal. This plays the real game on its first level:
 /// it checks that the level is a grid that lists every tile but floor, one of them the player,
 /// with the level, score and moves beside it; that a step onto floor moves the player and counts
