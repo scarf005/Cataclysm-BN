@@ -1,4 +1,5 @@
 #include "options.h"
+#include "engine_client/autosave.h"
 #include "engine_client/calculation.h"
 #include "engine_client/profile_options.h"
 #include "engine_client/world_profile.h"
@@ -41,6 +42,7 @@
 #include "preload_config.h"
 #include "math/point.h"
 #include "popup.h"
+#include "replay/replay.h"
 #include "sdlsound.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
@@ -1706,7 +1708,23 @@ struct profile_domain {
     options_manager::options_container &values;
 };
 auto profile_domains = std::vector<profile_domain> {};
+
+/// exp-server sets this only for an engine whose options file it can change.
+const auto server_has_profile = []
+{
+    const auto *const value = std::getenv( "EXP_CALC_PROFILE" );
+    return value != nullptr && std::string( value ) == "1";
+}
+();
 } // namespace
+
+auto engine_client::has_profile_server() -> bool
+{
+    // A replay runs on a copy of the profile. The server knows only the player's own one.
+    const auto &server = calculation::configured_server();
+    return server_has_profile && !replay::uses_config_copy() && server.port != 0 &&
+           server.generation != 0;
+}
 
 auto engine_client::world_options() -> nlohmann::json
 {
@@ -1766,7 +1784,7 @@ profile_json
         row["refusal"] = _( "This setting cannot be changed here." );
     } else if( id == "TERMINAL_X" || id == "TERMINAL_Y" ) {
         row["refusal"] = _( "The display sets the terminal size." );
-    } else if( option.hasPrerequisite() && !option.checkPrerequisite() ) {
+    } else if( !view.mode_key && option.hasPrerequisite() && !option.checkPrerequisite() ) {
         row["refusal"] = string_format( _( "Prerequisite for this option not met!\n(%s)" ),
                                         settings.get_option( option.getPrerequisite() ).getMenuText() );
     } else {
@@ -1865,7 +1883,7 @@ std::expected<std::string, std::string>
     option = std::move( next );
     settings.cache_to_globals();
     update_volumes();
-    if( g ) {
+    if( g && !view.mode_key ) {
         g->on_options_changed();
     }
     if( id == "USE_LANG" ) {

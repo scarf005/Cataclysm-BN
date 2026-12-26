@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <locale>
+#include <optional>
 #include <regex>
 #include <string>
 #include <vector>
@@ -167,6 +168,60 @@ TEST_CASE("plays_back_recorded_inputs_and_values_in_order", "[replay]") {
     });
     CHECK(error.empty());
     CHECK(preload_config::get_compute_accel() == compute_accel::gpu);
+}
+
+/// The profile can refuse a change while recording and take it in playback, for example after the
+/// disk had been full. Records two refusals and one success between keys. Playback must give each
+/// refusal without running the change, and must run the change that succeeded. Only refusals have a
+/// line, so older recordings keep their format. The last refusal ends the file, and a change after
+/// it runs too.
+TEST_CASE("plays_back_a_refusal_without_running_the_change", "[replay]") {
+    const auto scope = replay_scope{};
+    const auto dir = scope.root / "replay";
+    using reason = std::optional<std::string>;
+    auto runs = 0;
+    const auto change = [&](const reason& result) {
+        return replay::refusal([&]() -> reason {
+            ++runs;
+            return result;
+        });
+    };
+    REQUIRE(replay::record_to(dir, "w"));
+    replay::start();
+    CHECK(read_key('a') == 'a');
+    CHECK(change("The disk is full.") == reason{"The disk is full."});
+    CHECK(read_key('b') == 'b');
+    CHECK_FALSE(change(std::nullopt));
+    CHECK(read_key('c') == 'c');
+    CHECK(change("Try again.") == reason{"Try again."});
+    CHECK(runs == 3);
+    replay::stop();
+    // The header, three keys and two refusals.
+    CHECK(lines(dir).size() == 6);
+    CHECK_FALSE(replay::uses_config_copy());
+
+    runs = 0;
+    const auto error = capture_debugmsg_during([&] {
+        REQUIRE(replay::play_from(dir));
+        CHECK(replay::uses_config_copy());
+        replay::start();
+        CHECK(read_key('x') == 'a');
+        CHECK(change(std::nullopt) == reason{"The disk is full."});
+        CHECK(runs == 0);
+        CHECK(read_key('x') == 'b');
+        CHECK_FALSE(change(std::nullopt));
+        CHECK(runs == 1);
+        CHECK(read_key('x') == 'c');
+        CHECK(change(std::nullopt) == reason{"Try again."});
+        CHECK(runs == 1);
+        CHECK_FALSE(change(std::nullopt));
+        CHECK(runs == 2);
+        CHECK(read_key('x') == 'x');
+    });
+    CHECK(error.empty());
+    // The game goes on with the copied profile after the last recorded input.
+    CHECK_FALSE(replay::active());
+    CHECK(replay::uses_config_copy());
 }
 
 /// Plays the recording of record() once per case. Steps: `k` reads a key, `d` draws a random

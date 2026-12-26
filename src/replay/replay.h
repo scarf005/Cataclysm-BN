@@ -51,5 +51,13 @@ auto declare_squares(std::optional<point> squares) -> void;
 /// Records a value the game read from outside its state, or gives the recorded value. Call it at
 /// the same points in every client. A call that only one client makes stops playback.
 auto value(int measured) -> int;
+/// Runs `change`, which gives the reason when something outside the game refuses it. A recording
+/// holds only a refusal, so one without refusals is the same as before. Playback gives a recorded
+/// refusal without running `change`.
+auto refusal(const std::function<auto()->std::optional<std::string>>& change)
+    -> std::optional<std::string>;
+/// Whether the config directory is the copy that `play_from()` made, also after the playback has
+/// ended. The player's own profile is another one.
+auto uses_config_copy() -> bool;
 
 } // namespace replay

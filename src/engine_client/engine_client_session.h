@@ -97,6 +97,10 @@ public:
     /// Return the core-validated event at the actual backend delivery seam.
     auto delivered(input_event fallback) -> input_event;
     auto interrupt(error reason) -> void;
+    /// The game refused the command it carries out now, and its message log says why. The command
+    /// ends as interrupted by `validation_failed` at the next input boundary, after the events of
+    /// that boundary, so that the client can name it in its next command.
+    auto refuse() -> void;
     auto has_received() const -> bool;
     auto result(const result_request& request) const -> std::expected<command_result, error>;
     /// A reader of what is published from now on. Every connection has its own.
@@ -112,6 +116,8 @@ private:
     std::unique_ptr<command_lifecycle> lifecycle_;
     std::optional<command_result> active_;
     std::optional<command_result> retired_;
+    /// The game refused the executing command.
+    bool refused_ = false;
     std::optional<command_request> input_;
     std::optional<input_event> validated_input_;
     std::optional<event_stream> stream_;

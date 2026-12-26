@@ -36,6 +36,9 @@ A recording from the headless engine also holds how many squares of the map the 
 `squares` in the header and with an input. They limit how far the view moves ahead of a vehicle.
 A recording without them plays with the whole terrain window, as it was made.
 
+When the player's profile refuses a mode, the recording has a line with the `refusal` after that
+input, and playback refuses the mode too. A game from before that line stops playback there.
+
 At each input, playback compares the turn and the next random number with the recording. When they
 are different, playback stops with `Replay stopped at line N of replay.jsonl` and the game goes on
 live: the session went another way before line N. Playback also stops, with the cause in the

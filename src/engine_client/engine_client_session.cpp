@@ -70,7 +70,10 @@ auto session::interrupt(const error reason) -> void {
     }
     input_.reset();
     validated_input_.reset();
+    refused_ = false;
 }
+
+auto session::refuse() -> void { refused_ = active_ && active_->stage == command_stage::executing; }
 
 namespace {
 auto to_message(const Messages::feed_entry& entry) -> message_value {
@@ -193,7 +196,10 @@ auto session::publish_boundary(const bool settles) -> std::expected<void, error>
     publish_messages(command);
     if (settles && active_ && active_->stage == command_stage::executing) {
         const auto& now = stream_->current_but_cells();
-        const auto completed = lifecycle_->complete_at_boundary(now.at, now.value.interaction);
+        const auto completed =
+            std::exchange(refused_, false)
+                ? lifecycle_->interrupt(error::validation_failed)
+                : lifecycle_->complete_at_boundary(now.at, now.value.interaction);
         if (!completed && completed.error() != error::invalid_lifecycle) {
             interrupt(completed.error());
             return std::unexpected(completed.error());

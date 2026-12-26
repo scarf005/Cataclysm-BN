@@ -81,6 +81,8 @@ struct session {
     std::vector<std::optional<point>> squares;
     /// Whether an input is being read, where declared squares take effect at once.
     bool reading = false;
+    /// The config directory of the last playback.
+    std::string config_copy;
 };
 
 /// The session of this process. `record_to()` or `play_from()` sets it up, `start()` starts it.
@@ -264,6 +266,31 @@ auto write_squares(JsonOut& json) -> void {
     json.end_array();
 }
 
+/// The refusal in the next line during playback. Leaves any other line for next().
+auto next_refusal() -> std::optional<std::string> {
+    const auto start = state.in.tellg();
+    auto text = std::string{};
+    auto found = std::optional<std::string>{};
+    if (std::getline(state.in, text)) {
+        try {
+            auto stream = std::istringstream(text);
+            auto jsin = JsonIn(stream);
+            const auto json = jsin.get_object();
+            json.allow_omitted_members();
+            if (json.has_member("refusal")) { found = json.get_string("refusal"); }
+        } catch (const JsonError&) {
+            // next() stops at this line and names the cause.
+        }
+    }
+    if (found) {
+        ++state.line;
+    } else {
+        state.in.clear();
+        state.in.seekg(start);
+    }
+    return found;
+}
+
 /// The next record during playback. Nothing when playback is off, has ended or stopped at a
 /// malformed line.
 auto next() -> std::optional<record> {
@@ -280,6 +307,7 @@ auto next() -> std::optional<record> {
         auto jsin = JsonIn(stream);
         const auto json = jsin.get_object();
         json.allow_omitted_members();
+        if (json.has_member("refusal")) { json.throw_error("a refusal was recorded here"); }
         if (json.has_member("value")) { return record{.value = json.get_int("value")}; }
         auto result = record{
             .turn = json.get_int("turn"), .rng = json.get_int("rng"), .ms = json.get_int("ms")};
@@ -380,7 +408,8 @@ auto play_from(const fs::path& dir) -> std::expected<std::string, std::string> {
         fs::copy(dir / "config", play_dir / "config", fs::copy_options::recursive);
     } catch (const std::exception& err) { return std::unexpected(err.what()); }
     PATH_INFO::set_savedir((play_dir / "world").string() + "/");
-    PATH_INFO::set_config_dir((play_dir / "config").string() + "/");
+    state.config_copy = (play_dir / "config").string() + "/";
+    PATH_INFO::set_config_dir(state.config_copy);
     PATH_INFO::set_memorialdir((play_dir / "memorial").string() + "/");
     PATH_INFO::set_graveyarddir((play_dir / "graveyard").string() + "/");
     state.requested = mode::playing;
@@ -560,6 +589,22 @@ auto value(const int measured) -> int {
         return measured;
     }
     return *recorded->value;
+}
+
+auto refusal(const std::function<auto()->std::optional<std::string>>& change)
+    -> std::optional<std::string> {
+    if (state.active == mode::playing) {
+        if (auto recorded = next_refusal()) { return recorded; }
+    }
+    auto result = change();
+    if (result && state.active == mode::recording) {
+        write([&](JsonOut& json) { json.member("refusal", *result); });
+    }
+    return result;
+}
+
+auto uses_config_copy() -> bool {
+    return !state.config_copy.empty() && PATH_INFO::config_dir() == state.config_copy;
 }
 
 } // namespace replay

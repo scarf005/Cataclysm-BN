@@ -239,6 +239,42 @@ auto grab_creature( avatar &you, Creature &target ) -> void
     add_msg( _( "You grab %s." ), target.disp_name() );
 }
 
+/// The mode in the player's profile that the key of `act` changes; empty for any other action.
+auto saved_mode_of( const action_id act ) -> std::string
+{
+    switch( act ) {
+        case ACTION_TOGGLE_AUTO_FEATURES:
+            return "auto_features";
+        case ACTION_TOGGLE_AUTO_PULP_BUTCHER:
+            return "auto_pulp_butcher";
+        case ACTION_TOGGLE_AUTO_MINING:
+            return "auto_mining";
+        case ACTION_TOGGLE_AUTO_FORAGING:
+            return "auto_foraging";
+        case ACTION_TOGGLE_AUTO_PICKUP:
+            return "auto_pickup";
+        default:
+            return {};
+    }
+}
+
+/// Set the mode `id` to the value after the one it has. False when the profile refused it.
+auto set_next_mode( const std::string &id ) -> bool
+{
+    const auto modes = engine_client::engine_modes();
+    const auto mode = std::ranges::find( modes, id, &engine_client::mode_value::id );
+    if( mode == modes.end() || mode->values.empty() ) {
+        debugmsg( "There is no mode %s to change", id );
+        return false;
+    }
+    // As cOpt::setNext: the first value follows the last one and an unknown one.
+    auto next = std::ranges::find( mode->values, mode->value, &engine_client::mode_choice::id );
+    if( next == mode->values.end() || ++next == mode->values.end() ) {
+        next = mode->values.begin();
+    }
+    return engine_client::run_mode_operation( { .mode = id, .value = next->id } );
+}
+
 } // namespace
 
 static const bionic_id bio_remote( "bio_remote" );
@@ -2044,14 +2080,20 @@ bool game::handle_action()
     // A mode a client set to a named value, as the native key does when it lands on that value.
     if( const auto mode = engine_client::mode_operation_of( ctxt.get_raw_input() );
         mode && !u.is_dead_state() ) {
-        user_action_counter += 1;
-        u.clear_destination();
-        destination_preview.clear();
         // The session checked the mode and the value as it took the command, so a miss is a replay that diverged.
-        if( !engine_client::run_mode_operation( *mode ) ) {
+        if( !engine_client::mode_operation_check( *mode ) ) {
             throw std::runtime_error( "Mode operation rejected: " + mode->mode + " cannot be set to " +
                                       mode->value );
         }
+        // Counted first, because a message keeps the count for its display time.
+        user_action_counter += 1;
+        // The profile can refuse the value. The player has then done nothing.
+        if( !engine_client::run_mode_operation( *mode ) ) {
+            user_action_counter -= 1;
+            return false;
+        }
+        u.clear_destination();
+        destination_preview.clear();
         u.mod_moves( -current_turn.moves_elapsed() );
         return true;
     }
@@ -2148,8 +2190,14 @@ bool game::handle_action()
             }
         }
 
-        if( can_action_change_worldstate( act ) ) {
-            user_action_counter += 1;
+        const auto counted = can_action_change_worldstate( act ) ? 1 : 0;
+        user_action_counter += counted;
+
+        // Before anything else changes, because the profile can refuse the value, as above.
+        if( const auto mode = saved_mode_of( act );
+            !mode.empty() && !u.is_dead_state() && !set_next_mode( mode ) ) {
+            user_action_counter -= counted;
+            return false;
         }
 
         if( act == ACTION_SELECT || act == ACTION_SEC_SELECT ) {
@@ -3155,31 +3203,11 @@ bool game::handle_action()
                 break;
 
             case ACTION_TOGGLE_AUTO_FEATURES:
-                get_options().get_option( "AUTO_FEATURES" ).setNext();
-                get_options().save();
-                //~ Auto Features are now ON/OFF
-                add_msg( _( "%s are now %s." ),
-                         get_options().get_option( "AUTO_FEATURES" ).getMenuText(),
-                         get_option<bool>( "AUTO_FEATURES" ) ? _( "ON" ) : _( "OFF" ) );
-                break;
-
             case ACTION_TOGGLE_AUTO_PULP_BUTCHER:
-                get_options().get_option( "AUTO_PULP_BUTCHER" ).setNext();
-                get_options().save();
-                //~ Auto Pulp/Pulp Adjacent/Butcher is now set to x
-                add_msg( _( "%s is now set to %s." ),
-                         get_options().get_option( "AUTO_PULP_BUTCHER" ).getMenuText(),
-                         get_options().get_option( "AUTO_PULP_BUTCHER" ).getValueName() );
-                break;
-
             case ACTION_TOGGLE_AUTO_MINING:
-                get_options().get_option( "AUTO_MINING" ).setNext();
-                get_options().save();
-                //~ Auto Mining is now ON/OFF
-                add_msg( _( "%s is now %s." ),
-                         get_options().get_option( "AUTO_MINING" ).getMenuText(),
-                         get_option<bool>( "AUTO_MINING" ) ? _( "ON" ) : _( "OFF" ) );
-                break;
+            case ACTION_TOGGLE_AUTO_FORAGING:
+            case ACTION_TOGGLE_AUTO_PICKUP:
+                break; // handled above
 
             case ACTION_TOGGLE_THIEF_MODE:
                 if( g->u.get_value( "THIEF_MODE" ) == "THIEF_ASK" ) {
@@ -3201,24 +3229,6 @@ bool game::handle_action()
                     // ERROR
                     add_msg( _( "THIEF_MODE CONTAINED BAD VALUE [ %s ]!" ), g->u.get_value( "THIEF_MODE" ) );
                 }
-                break;
-
-            case ACTION_TOGGLE_AUTO_FORAGING:
-                get_options().get_option( "AUTO_FORAGING" ).setNext();
-                get_options().save();
-                //~ Auto Foraging is now set to x
-                add_msg( _( "%s is now set to %s." ),
-                         get_options().get_option( "AUTO_FORAGING" ).getMenuText(),
-                         get_options().get_option( "AUTO_FORAGING" ).getValueName() );
-                break;
-
-            case ACTION_TOGGLE_AUTO_PICKUP:
-                get_options().get_option( "AUTO_PICKUP" ).setNext();
-                get_options().save();
-                //~ Auto pickup is now set to x
-                add_msg( _( "%s is now set to %s." ),
-                         get_options().get_option( "AUTO_PICKUP" ).getMenuText(),
-                         get_options().get_option( "AUTO_PICKUP" ).getValueName() );
                 break;
 
             case ACTION_DISPLAY_SCENT:

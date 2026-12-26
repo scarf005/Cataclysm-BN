@@ -5,11 +5,15 @@
 #include "effect.h"
 #include "engine_client/autosave.h"
 #include "engine_client/calculation.h"
+#include "engine_client/engine_client_session.h"
+#include "engine_client/profile_options.h"
+#include "engine_client/protocol_engine.h"
 #include "game.h"
 #include "game_client/client_interaction_data.h"
 #include "input.h"
 #include "messages.h"
 #include "options.h"
+#include "replay/replay.h"
 #include "translations.h"
 #include "type_id.h"
 #include "utils/mapsharing.h"
@@ -29,6 +33,8 @@ const auto effect_laserlocked = efftype_id("laserlocked");
 struct mode_def {
     mode_value shown = {};
     std::function<auto(const std::string&)->void> apply = {};
+    /// Runs before `apply`, for a value that can be refused. Returns why it was, localized.
+    std::function<auto(const std::string&)->std::optional<std::string>> store = {};
 };
 
 auto on_off() -> std::vector<mode_choice> { return {{"on", _("On")}, {"off", _("Off")}}; }
@@ -53,6 +59,21 @@ auto flag(flag_options opts) -> mode_def {
         }};
 }
 
+/// Put `value` in the player's profile and the running game. A server that owns the profile changes
+/// only this option there, so that an option set for this session alone stays out of the file.
+auto save_option(const std::string& name, const std::string& value) -> std::optional<std::string> {
+    auto& option = get_options().get_option(name);
+    if (!has_profile_server()) {
+        option.setValue(value);
+        get_options().save();
+        return std::nullopt;
+    }
+    const auto saved = set_profile_option(
+        {.epoch = {}, .writable = true, .mode_key = true},
+        {{"id", name}, {"was", option.getValue(true)}, {"value", value}});
+    return saved ? std::nullopt : std::optional{saved.error()};
+}
+
 /// An option as a mode: `on`/`off` for a bool option, the option's own values for a selection.
 /// `announce` is what the native key prints once the option holds the value.
 struct option_mode_options {
@@ -75,12 +96,18 @@ auto option_mode(option_mode_options opts) -> mode_def {
              .label = option.getMenuText(),
              .value = is_bool ? on_off_id(option.value_as<bool>()) : option.getValue(),
              .values = std::move(values)},
-        .apply = [name = opts.name, is_bool, save = opts.save,
-                  announce = opts.announce](const std::string& value) {
-            auto& chosen = get_options().get_option(name);
-            chosen.setValue(is_bool ? (value == "on" ? "true" : "false") : value);
-            if (save) { get_options().save(); }
-            announce(chosen);
+        .apply =
+            [name = opts.name, announce = opts.announce](const std::string& /*value*/) {
+                announce(get_options().get_option(name));
+            },
+        .store = [name = opts.name, is_bool, save = opts.save](const std::string& value)
+            -> std::optional<std::string> {
+            const auto text = is_bool ? std::string{value == "on" ? "true" : "false"} : value;
+            if (save) {
+                return replay::refusal([&] { return save_option(name, text); });
+            }
+            get_options().get_option(name).setValue(text);
+            return std::nullopt;
         }};
 }
 
@@ -268,11 +295,6 @@ auto find_mode(const std::vector<mode_def>& defs, const std::string& id) -> cons
 }
 } // namespace
 
-auto has_profile_server() -> bool {
-    const auto& server = calculation::configured_server();
-    return server.port != 0 && server.generation != 0;
-}
-
 auto autosave_setting() -> std::optional<autosave_option> {
     auto& settings = get_options();
     if (!settings.has_option("AUTOSAVE")) { return std::nullopt; }
@@ -340,7 +362,14 @@ auto run_mode_operation(const mode_operation& operation) -> bool {
     if (!mode_operation_check(operation)) { return false; }
     const auto defs = mode_defs();
     const auto& found = *find_mode(defs, operation.mode);
-    if (found.shown.value != operation.value) { found.apply(operation.value); }
+    if (found.shown.value == operation.value) { return true; }
+    if (const auto refusal = found.store ? found.store(operation.value) : std::nullopt) {
+        add_msg(m_bad, "%s", *refusal);
+        // A key can set the mode as well, so this ends either command.
+        if (protocol_engine()) { process_session().refuse(); }
+        return false;
+    }
+    found.apply(operation.value);
     return true;
 }
 

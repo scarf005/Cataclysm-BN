@@ -93,6 +93,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -2963,6 +2964,67 @@ TEST_CASE(
     handle_action();
     CHECK(errors == std::vector(2, engine_client::error::validation_failed));
 }
+
+/// The game can refuse a command that it already carries out, for example when the profile cannot
+/// be written. Runs two commands and refuses the first one. The first must end as interrupted,
+/// after the events of the next boundary, because a client names that boundary in its next command.
+/// The second must complete, so the refusal counts once.
+TEST_CASE(
+    "a refused command ends at the next boundary and leaves the command after it alone",
+    "[client][interaction][mcp][engine_client_contract][engine_client_mode]") {
+    const auto guard = screen_guard{};
+    const auto fixture = pickup_fixture_guard(false);
+    const auto running = game_session::running();
+    const auto safe = g->safe_mode;
+    const auto cleanup = on_out_of_scope([&] {
+        game_client::memory::set_input_provider({});
+        game_session::set_running(running);
+        g->safe_mode = safe;
+    });
+    game_session::set_running(true);
+    auto& session = engine_client::process_session();
+    session.replace_world();
+    auto reader = session.open_push();
+    const auto set_safe_mode = [](const std::string& value) {
+        game_client::memory::set_input_provider([&](const int /*timeout*/) {
+            const auto event = deliver(
+                engine_client::mode_operation{.mode = "safe_mode", .value = value});
+            REQUIRE(event);
+            return *event;
+        });
+        handle_action();
+    };
+    set_safe_mode("off");
+    session.refuse();
+    set_safe_mode("on");
+    // The read after the second command is the boundary that ends it.
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        REQUIRE(session.publish_boundary());
+        return input_event{};
+    });
+    handle_action();
+
+    using engine_client::command_stage;
+    auto ended = std::vector<engine_client::command_result>{};
+    auto after_event = false;
+    for (const auto& item : reader.take()) {
+        const auto* const result = std::get_if<engine_client::command_result>(&item);
+        if (result != nullptr
+            && (result->stage == command_stage::interrupted
+                || result->stage == command_stage::completed)) {
+            CHECK(after_event);
+            ended.push_back(*result);
+        }
+        after_event = std::holds_alternative<engine_client::event_push>(item);
+    }
+    REQUIRE(ended.size() == 2);
+    CHECK(ended[0].stage == command_stage::interrupted);
+    CHECK(ended[0].failure == engine_client::error::validation_failed);
+    CHECK(ended[1].stage == command_stage::completed);
+    CHECK_FALSE(ended[1].failure);
+    CHECK(g->safe_mode != SAFE_MODE_OFF);
+}
+
 namespace {
 
 auto filter_menu(uilist& menu) -> void {
