@@ -2201,6 +2201,83 @@ auto reason_of(const std::string& output, const int id) -> std::string {
 
 } // namespace
 
+/// The settings window covers the same entries, in the same order, as the profile the engine saves.
+/// Opening it during a question never authorizes an edit.
+TEST_CASE("exp.options.profile describes saved choices without a menu", "[mcp][game_options]") {
+    auto test = fixture{};
+    const auto epoch = test.authority.epoch();
+    const auto frame = [](const nlohmann::json& params, const int id) {
+        return rpc("exp.options.profile", params.dump(), std::to_string(id));
+    };
+    const auto query = frame({{"epoch", epoch}}, 2);
+    const auto turn = calendar::turn;
+    const auto saved = [] {
+        auto output = std::ostringstream{};
+        auto writer = JsonOut(output);
+        get_options().serialize(writer);
+        return nlohmann::json::parse(output.str());
+    };
+    const auto before = saved();
+    REQUIRE_FALSE(before.empty());
+    SECTION("a question") {
+        auto boundary = input_boundary{};
+        test.pump(
+            hello + query
+            + frame({{"epoch", epoch}, {"id", "AUTOSAVE"}, {"was", "true"}, {"value", "false"}}, 3));
+        const auto out = test.output.str();
+        const auto rows = answer(out, 2).at("result").at("options");
+        REQUIRE(rows.size() == before.size());
+        for (const auto& row : rows) {
+            CHECK_FALSE(row.contains("set"));
+            CHECK(row.contains("refusal"));
+        }
+        CHECK(contains(answer(out, 3).at("error").dump(), "not_ready"));
+    }
+    SECTION("the map") {
+        const auto boundary = map_boundary{};
+        test.pump(
+            hello + query + frame({{"epoch", "old"}}, 3)
+            + frame({{"epoch", epoch}, {"value", "true"}}, 4)
+            + frame({{"epoch", epoch}, {"id", "AUTOSAVE"}, {"was", true}, {"value", false}}, 5)
+            + frame(
+                {{"epoch", epoch},
+                 {"id", "AUTOSAVE"},
+                 {"was", "true"},
+                 {"value", "false"},
+                 {"path", "x"}},
+                6));
+        const auto out = test.output.str();
+        const auto rows = answer(out, 2).at("result").at("options");
+        REQUIRE(rows.size() == before.size());
+        const auto available =
+            answer(out, 1).at("result").at("capabilities").contains("game_options");
+        for (auto i = std::size_t{}; i < rows.size(); ++i) {
+            const auto& row = rows.at(i);
+            const auto id = row.at("id").get<std::string>();
+            CAPTURE(id);
+            CHECK(row.at("id") == before.at(i).at("name"));
+            if (!get_options().external_overrides.contains(id)) {
+                CHECK(row.at("value") == before.at(i).at("value"));
+            }
+            CHECK(row.contains("set") != row.contains("refusal"));
+            if (id == "COMPUTE_ACCELERATION" || id == "WORLD_END") {
+                CHECK_FALSE(row.contains("set"));
+            }
+            if (id == "AUTOSAVE") { CHECK(row.contains("set") == available); }
+            if (row.contains("set")) {
+                CHECK(row.at("set").at("was") == row.at("value"));
+                CHECK(row.at("set").at("id") == row.at("id"));
+                CHECK(row.at("set").at("epoch").get<std::string>() == epoch);
+            }
+        }
+        CHECK(contains(answer(out, 3).at("error").dump(), "stale_epoch"));
+        for (const auto id : {4, 5, 6}) { CHECK(reason_of(out, id) == "Invalid params"); }
+    }
+    CHECK(saved() == before);
+    CHECK(calendar::turn == turn);
+    CHECK(test.queued.empty());
+}
+
 /// A client sees the actual profile choice but cannot write through a prompt or send a stale edit.
 /// None of the rejected requests may reach the profile writer or spend a turn.
 TEST_CASE("exp.options.autosave checks the offered choice at the boundary", "[mcp][autosave]") {

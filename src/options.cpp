@@ -1,4 +1,6 @@
 #include "options.h"
+#include "engine_client/calculation.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/world_profile.h"
 #include <nlohmann/json.hpp>
 
@@ -43,6 +45,8 @@
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "string_input_popup.h"
+#include "utils/string_to_double.h"
+#include "utils/string_to_int.h"
 #include "utils/string_utils.h"
 #include "title_screen.h"
 #include "translations.h"
@@ -1691,6 +1695,17 @@ namespace
 {
 /// Bounds and migrations belong to the definitions. The values and language may change after init().
 auto world_domains = nlohmann::json::array();
+
+/// Keep the order of the saved profile and read its current defaults even during a game.
+struct profile_domain {
+    nlohmann::json fields;
+    translation page;
+    translation group;
+    std::string initial;
+    bool world;
+    options_manager::options_container &values;
+};
+auto profile_domains = std::vector<profile_domain> {};
 } // namespace
 
 auto engine_client::world_options() -> nlohmann::json
@@ -1713,6 +1728,159 @@ auto engine_client::world_options() -> nlohmann::json
     return result;
 }
 
+namespace
+{
+using profile_json = nlohmann::json;
+
+/// The value and labels can change while the program runs. Bounds come from init().
+auto profile_row( const profile_domain &domain, const engine_client::profile_view &view ) ->
+profile_json
+{
+    auto row = domain.fields;
+    const auto id = row.at( "id" ).get<std::string>();
+    auto &settings = get_options();
+    const auto external = settings.external_overrides.find( id );
+    const auto &option = external == settings.external_overrides.end() ?
+                         domain.values.at( id ) : external->second;
+    row["title"] = option.getMenuText();
+    row["tooltip"] = option.getTooltip();
+    row["default_text"] = option.getDefaultText( false );
+    row["page"] = domain.page.translated();
+    row["group"] = domain.group.translated();
+    row["value"] = option.getValue( true );
+    if( option.getType() == "string_select" ) {
+        row["items"] = profile_json::array();
+        const auto choices = id == title_screen::option_id ? title_screen::get_options() :
+                             option.getItems();
+        for( const auto &choice : choices ) {
+            row["items"].push_back( { choice.first, choice.second.translated() } );
+        }
+    }
+    if( !view.writable ) {
+        row["refusal"] = _( "The game is not ready." );
+    } else if( settings.external_overrides.contains( id ) ) {
+        row["refusal"] = _( "Set by a mod in this world." );
+    } else if( domain.world && !view.title_screen ) {
+        row["refusal"] = _( "Change world defaults at the main menu." );
+    } else if( option.is_hidden() || id == "COMPUTE_ACCELERATION" ) {
+        row["refusal"] = _( "This setting cannot be changed here." );
+    } else if( id == "TERMINAL_X" || id == "TERMINAL_Y" ) {
+        row["refusal"] = _( "The display sets the terminal size." );
+    } else if( option.hasPrerequisite() && !option.checkPrerequisite() ) {
+        row["refusal"] = string_format( _( "Prerequisite for this option not met!\n(%s)" ),
+                                        settings.get_option( option.getPrerequisite() ).getMenuText() );
+    } else {
+        row["set"] = { { "epoch", view.epoch }, { "id", id }, { "was", row.at( "value" ) } };
+    }
+    return row;
+}
+
+/// Reject bad input before cOpt::setValue can default, cut or diagnose it.
+auto accepts_profile_value( const profile_json &row, const std::string &value ) -> bool
+{
+    const auto type = row.at( "type" ).get<std::string>();
+    if( type == "bool" ) {
+        return value == "true" || value == "false";
+    }
+    if( type == "select" ) {
+        return std::ranges::any_of( row.at( "items" ), [&]( const auto & choice ) {
+            return choice.at( 0 ).template get<std::string>() == value;
+        } );
+    }
+    if( type == "text" ) {
+        return !row.contains( "max_length" ) || value.size() <= row.at( "max_length" ).get<size_t>();
+    }
+    if( type == "int" ) {
+        const auto number = string_utils::string_to_int( value );
+        return number && *number >= row.at( "min" ).get<int>() && *number <= row.at( "max" ).get<int>();
+    }
+    const auto number = string_utils::string_to_double( value );
+    if( !number || !( *number >= -FLT_MAX && *number <= FLT_MAX ) ) {
+        return false;
+    }
+    const auto parsed = static_cast<float>( *number );
+    return parsed >= row.at( "min" ).get<float>() && parsed <= row.at( "max" ).get<float>();
+}
+} // namespace
+
+auto engine_client::profile_options( const profile_view &view ) -> nlohmann::json
+{
+    auto rows = profile_json::array();
+    for( const auto &domain : profile_domains ) {
+        rows.push_back( profile_row( domain, view ) );
+    }
+    return { { "options", std::move( rows ) } };
+}
+
+auto engine_client::set_profile_option( const profile_view &view, const nlohmann::json &change ) ->
+std::expected<std::string, std::string>
+{
+    const auto id = change.at( "id" ).get<std::string>();
+    const auto domain = std::ranges::find_if( profile_domains, [&]( const auto & candidate ) {
+        return candidate.fields.at( "id" ).template get<std::string>() == id;
+    } );
+    if( domain == profile_domains.end() ) {
+        return std::unexpected( _( "Not possible here." ) );
+    }
+    auto row = profile_row( *domain, view );
+    if( !row.contains( "set" ) ) {
+        return std::unexpected( row.at( "refusal" ).get<std::string>() );
+    }
+    if( row.at( "value" ) != change.at( "was" ) ) {
+        return std::unexpected( _( "The screen changed, try again." ) );
+    }
+    const auto value = change.at( "value" ).get<std::string>();
+    if( value.contains( '\0' ) || !accepts_profile_value( row, value ) ) {
+        return std::unexpected( _( "Not possible here." ) );
+    }
+
+    auto &settings = get_options();
+    auto &option = domain->values.at( id );
+    if( option.getType() == "string_select" && option.getItemPos( value ) < 0 ) {
+        return std::unexpected( _( "The screen changed, try again." ) );
+    }
+    auto next = option;
+    next.setValue( value );
+    const auto saved = next.getValue( true );
+    row.erase( "set" );
+    row["default"] = domain->initial;
+    row["info"] = row.at( "tooltip" );
+    const auto params = profile_json{ { "definition", std::move( row ) }, { "was", change.at( "was" ) },
+        { "value", value }, { "saved", saved } };
+    try {
+        const auto answer = calculation::ask_world( "profile.option", params );
+        if( !answer ) {
+            return std::unexpected( answer.error() );
+        }
+        calculation::decode_or_fail( "profile.option", answer->result, [&]( const auto & result ) {
+            if( result.at( "value" ).template get<std::string>() != saved ) {
+                throw std::runtime_error( "wrong profile option value" );
+            }
+        } );
+    } catch( const calculation::world_in_use &error ) {
+        return std::unexpected( error.what() );
+    }
+
+    // Rust has already committed the profile. A later change through the old menu must preserve it.
+    option = std::move( next );
+    settings.cache_to_globals();
+    update_volumes();
+    if( g ) {
+        g->on_options_changed();
+    }
+    if( id == "USE_LANG" ) {
+        set_language();
+    }
+    if( domain->world ) {
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+    }
+    if( domain->world || id == "USE_LANG" ) {
+        define_worlds();
+    }
+    return saved;
+}
+
 void options_manager::init()
 {
     options.clear();
@@ -1732,19 +1900,14 @@ void options_manager::init()
     add_options_general();
 
     world_domains.clear();
+    profile_domains.clear();
     for( Page &p : pages_ ) {
         p.removeRepeatedEmptyLines();
-        if( p.id_ != world_default ) {
-            continue;
-        }
         for( const auto &entry : p.items_ ) {
             if( entry.type != ItemType::Option ) {
                 continue;
             }
             const auto &opt = options.at( entry.data );
-            if( opt.is_hidden() ) {
-                continue;
-            }
             auto item = nlohmann::json{ { "id", entry.data }, { "type", opt.sType } };
             if( opt.sType == "int" ) {
                 item["min"] = opt.iMin;
@@ -1766,6 +1929,23 @@ void options_manager::init()
                 if( opt.iMaxLength > 0 ) {
                     item["max_length"] = opt.iMaxLength;
                 }
+            }
+            auto profile = item;
+            if( opt.sType == "int_map" ) {
+                profile["type"] = "select";
+                profile["items"] = nlohmann::json::array();
+                for( const auto &[number, label] : opt.mIntValues ) {
+                    profile["items"].push_back( { std::to_string( number ), label } );
+                }
+            }
+            profile_domains.push_back( {
+                .fields = std::move( profile ), .page = p.name_,
+                .group = find_group( entry.group ).name_,
+                .initial = opt.sType == "int_map" ? std::to_string( opt.iDefault ) : opt.getValue( true ),
+                .world = p.id_ == world_default, .values = options
+            } );
+            if( p.id_ != world_default || opt.is_hidden() ) {
+                continue;
             }
             for( const auto &[id, migration] : mMigrateOption ) {
                 if( migration.first == entry.data ) {

@@ -6,6 +6,7 @@
 #include "engine_client/engine_client_panels.h"
 #include "engine_client/engine_client_wire.h"
 #include "engine_client/engine_client_world.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/squad_followers.h"
 #include "engine_client/tile_description.h"
 #include "engine_client/world_profile.h"
@@ -611,7 +612,9 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     const auto step = request.method == "exp.squad.step";
     const auto note = request.method == "exp.overmap.note";
     const auto autosave = request.method == "exp.options.autosave";
-    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !autosave) {
+    const auto profile = request.method == "exp.options.profile";
+    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !autosave
+        && !profile) {
         return server::call_method(request);
     }
     const auto fail = [&](const error reason) {
@@ -697,33 +700,67 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
              .data = *data,
              .reason = reason});
     };
-    if (autosave) {
+    if (autosave || profile) {
         const auto args = nlohmann::json::parse(params, nullptr, false);
-        if (!only_members(args, {"epoch", "was", "value"}) || !args.contains("epoch")
-            || !args.at("epoch").is_string()) {
+        if (!args.is_object() || !args.contains("epoch") || !args.at("epoch").is_string()) {
             return invalid();
         }
         const auto change = args.size() != 1;
         if (change
-            && (args.size() != 3 || !args.at("was").is_boolean() || !args.at("value").is_boolean()
+            && (args.size() != (profile ? 4u : 3u) || !args.contains("was")
+                || !args.contains("value"))) {
+            return invalid();
+        }
+        if (change && profile
+            && (!args.contains("id") || !args.at("id").is_string() || !args.at("was").is_string()
+                || !args.at("value").is_string())) {
+            return invalid();
+        }
+        if (change && autosave
+            && (!args.at("was").is_boolean() || !args.at("value").is_boolean()
                 || args.at("was") == args.at("value"))) {
             return invalid();
         }
-        if (args.at("epoch").get<std::string>() != session_.epoch()) { return fail(error::stale_epoch); }
+        if (args.at("epoch").get<std::string>() != session_.epoch()) {
+            return fail(error::stale_epoch);
+        }
         const auto state = session_.boundary();
         if (!state) { return fail(state.error()); }
-        const auto option = autosave_setting();
-        if (!option) { return fail(error::not_ready); }
         // The old options window holds a copy it can restore on cancel. Its nested prompts and
         // other inputs also keep the profile read-only until the map or main menu is alone.
-        const auto writable =
-            option->editable && !polling_ && !pending_response_ && !walk_ && !host_.has_input()
+        const auto idle =
+            has_profile_server() && !polling_ && !pending_response_ && !walk_ && !host_.has_input()
             && !session_.has_received() && state->ready.accepts_interaction_commands
             && state->ready.phase != "loading" && state->id == live_boundary_of(session_.epoch())
-            && state->stack && state->stack->size() == 1
-            && (state->stack->back().kind == "map" || state->stack->back().kind == "main_menu");
+            && state->stack && state->stack->size() == 1;
+        const auto title = idle && state->stack->back().kind == "main_menu";
+        const auto writable = title || (idle && state->stack->back().kind == "map");
+        if (change && !writable) { return fail(error::not_ready); }
+        if (profile) {
+            const auto view = profile_view{
+                .epoch = session_.epoch(), .writable = writable, .title_screen = title};
+            auto saved = std::string{};
+            if (change) {
+                const auto value = set_profile_option(view, args);
+                if (!value) { return refused(value.error()); }
+                saved = *value;
+                if (const auto published = session_.publish_boundary(); !published) {
+                    return fail(published.error());
+                }
+                queue_push();
+            }
+            auto result = profile_options(view);
+            if (change) {
+                result["id"] = args.at("id");
+                result["value"] = saved;
+            }
+            return rpc::make_result(
+                request, result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        }
+        const auto option = autosave_setting();
+        if (!option) { return fail(error::not_ready); }
         if (change) {
-            if (!writable) { return fail(error::not_ready); }
+            if (!option->editable) { return fail(error::not_ready); }
             if (args.at("was") != option->enabled) { return fail(error::stale_revision); }
             if (const auto reason = set_autosave(args.at("value").get<bool>())) {
                 return refused(*reason);
@@ -732,7 +769,7 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         const auto enabled = change ? args.at("value").get<bool>() : option->enabled;
         auto result = nlohmann::
             json{{"enabled", enabled}, {"title", option->title}, {"tooltip", option->tooltip}};
-        if (writable) {
+        if (writable && option->editable) {
             result["set"] = {{"epoch", session_.epoch()}, {"was", enabled}, {"value", !enabled}};
         }
         return rpc::make_result(request, result.dump());
