@@ -31,6 +31,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "enchantments/enchantment.h"
+#include "engine_client/creation_preview.h"
 #include "engine_client/engine_client_component.h"
 #include "utils/file_name_limit.h"
 #include "filesystem.h"
@@ -267,6 +268,12 @@ auto creation_view( const avatar &u, creation_view_options options ) -> ec::scre
     auto entries = tabs | std::views::transform( [&]( const creation_tab & tab ) {
         return ec::tab_entry{ .id = tab.id, .label = tab.label, .selected = tab.id == options.tab };
     } ) | std::ranges::to<std::vector>();
+    if( options.tab == "traits" || options.tab == "overview" ) {
+        options.content = ec::split( {
+            .id = "newchar:appearance", .active = options.content.id,
+            .children = ec::children_of( std::move( options.content ), ec::world::creation_preview( u ) ),
+        } );
+    }
     return {
         .title = shown != tabs.end() ? shown->label : std::string{},
         .root = ec::panel( {

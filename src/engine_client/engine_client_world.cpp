@@ -9,6 +9,8 @@
 #include "color.h"
 #include "creature.h"
 #include "effect.h"
+#include "engine_client/creation_preview.h"
+#include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_patch.h"
 #include "engine_client/game_session.h"
 #include "engine_client/item_facts.h"
@@ -1439,6 +1441,18 @@ auto capture_avatar(const capture_source& source) -> avatar_value {
 }
 
 } // namespace
+
+auto creation_preview(const avatar& you) -> component {
+    auto cache = look_cache{};
+    auto body = creature_look(you, "avatar", "avatar");
+    auto cell = grid_cell{.id = "newchar:avatar", .glyph = body.glyph, .color = body.color};
+    auto layers = overlays_of(you, cache);
+    layers.insert(layers.begin(), std::move(body));
+    for (auto i = 0; i < std::ssize(layers); ++i) { cell.looks.push_back(i); }
+    auto grid = grid_body{.cols = 1, .rows = 1, .looks = std::move(layers)};
+    grid.cells.push_back(std::move(cell));
+    return {.id = "newchar:preview", .body = std::move(grid)};
+}
 
 auto item_stacks(map& here, const avatar& you) -> avatar_item_stacks {
     auto result = avatar_item_stacks{};

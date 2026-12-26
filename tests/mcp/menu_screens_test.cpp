@@ -433,10 +433,18 @@ TEST_CASE(
                     return run_action("NEXT_TAB");
                 case 6:
                     return run_action("NEXT_TAB");
-                case 7:
+                case 7: {
+                    const auto* preview = ec::find_component(*screen.root, "newchar:preview");
+                    REQUIRE(preview != nullptr);
+                    const auto& grid = std::get<ec::grid_body>(preview->body);
+                    REQUIRE(grid.cells.size() == 1);
+                    REQUIRE_FALSE(grid.looks.empty());
+                    CHECK(grid.looks.front().tile == (you.male ? "player_male" : "player_female"));
+                    CHECK(grid.cells.front().looks.size() == grid.looks.size());
                     CHECK(row_of(screen, "newchar:traits", "trait:test_choice_first").description
                           == trait_id("test_choice_first")->desc());
                     return pick("trait", "test_choice_first");
+                }
                 case 8:
                     REQUIRE(you.has_trait(trait_id("test_choice_first")));
                     return pick("trait", "test_choice_scenario");
