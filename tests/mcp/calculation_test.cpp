@@ -40,6 +40,7 @@
 #    include "mcp/mcp_engine_server.h"
 #    include "morale.h"
 #    include "newcharacter.h"
+#    include "overmap/exploration.h"
 #    include "overmap/overmap.h"
 #    include "overmap/overmap_place.h"
 #    include "overmap/overmap_special.h"
@@ -170,10 +171,12 @@ private:
                 request.at("method") == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
                 : request.at("method") == "notes.read"
-                    ? line_of(
-                          request,
-                          {{"result",
-                            {{"levels", no_notes}, {"explored", no_marks}, {"visible", no_marks}}}})
+                    ? line_of(request,
+                              {{"result",
+                                {{"levels", no_notes},
+                                 {"explored", no_marks},
+                                 {"visible", no_marks},
+                                 {"path", no_marks}}}})
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);
@@ -556,6 +559,39 @@ auto open_world() -> void { g->get_active_world()->file_exist("none"); }
 const auto no_overmap = json{{"result", {{"found", false}}}};
 auto is_for_world(const json& request) -> bool {
     return request.at("method").get<std::string>().starts_with("world.");
+}
+
+/// Travel costs read the cached path mark, so it may change only when exp-server says that it did.
+/// Answers a change with another value, without one, with no boolean and with a refusal.
+TEST_CASE("a path mark needs an answer that confirms it", "[calculation][overmap][notes][path]") {
+    clear_all_state();
+    auto& buffer = ACTIVE_OVERMAP_BUFFER;
+    const auto at = get_avatar().abs_omt_pos();
+    buffer.get_om_global(at);
+    const auto before = buffer.is_path(at);
+    const auto answers = std::vector<json>{
+        json{{"result", {{"path", before}}}}, json{{"result", json::object()}},
+        json{{"result", {{"path", 1}}}},
+        json{{"error", {{"code", -32603}, {"message", "refused"}}}}};
+    const auto& answer = answers.at(GENERATE(0, 1, 2, 3));
+    CAPTURE(answer.dump());
+    open_world();
+    auto asked = std::vector<json>{};
+    {
+        const auto server = scripted_server([&](const json& request) {
+            if (is_for_world(request)) { return line_of(request, no_overmap); }
+            asked.push_back(request);
+            return line_of(request, answer);
+        });
+        const auto result = overmap_notes::mark_path({.dimension = {}, .at = at, .value = !before});
+        CHECK_FALSE(result.has_value());
+    }
+    CHECK(buffer.is_path(at) == before);
+    REQUIRE(asked.size() == 1);
+    CHECK(asked.front().at("method") == "notes.path");
+    const auto& params = asked.front().at("params");
+    CHECK(params.at("path") == !before);
+    CHECK(params.at("at") == json::array({at.x(), at.y(), at.z()}));
 }
 
 /// An overmap without contents must never replace anything in a save.

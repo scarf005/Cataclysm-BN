@@ -2338,82 +2338,109 @@ TEST_CASE("exp.options.autosave checks the offered choice at the boundary", "[mc
     CHECK(test.queued.empty());
 }
 
+namespace {
+
+/// A mark that `exp.overmap.` and its name reads and sets, as the game itself reads and sets it.
+struct map_mark {
+    std::string name;
+
+    auto is_set(const tripoint_abs_omt& at) const -> bool {
+        auto& buffer = ACTIVE_OVERMAP_BUFFER;
+        return name == "path" ? buffer.is_path(at) : buffer.is_explored(at);
+    }
+    auto toggle(const tripoint_abs_omt& at) const -> void {
+        auto& buffer = ACTIVE_OVERMAP_BUFFER;
+        name == "path" ? buffer.toggle_path(at) : buffer.toggle_explored(at);
+    }
+};
+
+} // namespace
+
 /// A client may retry a lost response. Repeating a set or reading the mark leaves the revision
 /// alone. The overmap screen and the client both see the same mark without spending a turn.
-TEST_CASE("exp.overmap.explored reads and sets a mark once", "[mcp][overmap][notes]") {
+TEST_CASE(
+    "exp.overmap.explored and exp.overmap.path read and set a mark once",
+    "[mcp][overmap][notes][path]") {
+    const auto mark = map_mark{.name = GENERATE(as<std::string>(), "explored", "path")};
+    CAPTURE(mark.name);
     const auto boundary = map_boundary{};
     auto test = fixture{};
     REQUIRE(test.authority.publish_boundary());
     const auto at = get_avatar().abs_omt_pos();
-    auto& buffer = ACTIVE_OVERMAP_BUFFER;
-    buffer.get_om_global(at);
-    const auto initial = buffer.is_explored(at);
+    ACTIVE_OVERMAP_BUFFER.get_om_global(at);
+    const auto initial = mark.is_set(at);
     const auto cleanup = on_out_of_scope([&] {
-        if (buffer.is_explored(at) != initial) { buffer.toggle_explored(at); }
+        if (mark.is_set(at) != initial) { mark.toggle(at); }
     });
     const auto turn = calendar::turn;
     const auto moves = get_avatar().get_moves();
     const auto position = nlohmann::json{{"dim", ""}, {"x", at.x()}, {"y", at.y()}, {"z", at.z()}};
     const auto read = nlohmann::json{{"epoch", test.authority.epoch()}, {"at", position}};
     auto set = read;
-    set["explored"] = !initial;
+    set[mark.name] = !initial;
     const auto send = [&](const nlohmann::json& params, const int id) {
-        test.poll(rpc("exp.overmap.explored", params.dump(), std::to_string(id)));
+        test.poll(rpc("exp.overmap." + mark.name, params.dump(), std::to_string(id)));
         return answer(test.output.str(), id);
     };
 
     test.poll(hello);
-    CHECK(answer(test.output.str(), 1).at("result").at("capabilities").at("map_explored") == true);
-    CHECK(send(read, 2).at("result").at("explored") == initial);
+    const auto capabilities = answer(test.output.str(), 1).at("result").at("capabilities");
+    CHECK(capabilities.at("map_" + mark.name) == true);
+    CHECK(send(read, 2).at("result").at(mark.name) == initial);
     const auto result = send(set, 3).at("result");
     CHECK(result.at("at") == position);
-    CHECK(result.at("explored") == !initial);
-    CHECK(buffer.is_explored(at) != initial);
+    CHECK(result.at(mark.name) == !initial);
+    CHECK(mark.is_set(at) != initial);
     const auto after = test.authority.at();
     CHECK(send(set, 4).at("result") == result);
     CHECK(send(read, 5).at("result") == result);
     CHECK(test.authority.at() == after);
 
-    set["explored"] = initial;
+    set[mark.name] = initial;
     {
         g->get_active_world()->start_save_tx();
         const auto rollback = on_out_of_scope([] { g->get_active_world()->rollback_save_tx(); });
         CHECK(send(set, 6).contains("error"));
     }
-    CHECK(buffer.is_explored(at) != initial);
-    CHECK(send(set, 7).at("result").at("explored") == initial);
-    CHECK(buffer.is_explored(at) == initial);
+    CHECK(mark.is_set(at) != initial);
+    CHECK(send(set, 7).at("result").at(mark.name) == initial);
+    CHECK(mark.is_set(at) == initial);
     CHECK(calendar::turn == turn);
     CHECK(get_avatar().get_moves() == moves);
     CHECK(test.queued.empty());
 }
 
 /// A stale window, an invalid target and an ambiguous edit must not touch a mark or create terrain.
-TEST_CASE("exp.overmap.explored refuses invalid targets and edits", "[mcp][overmap][notes]") {
+TEST_CASE(
+    "exp.overmap.explored and exp.overmap.path refuse invalid targets and edits",
+    "[mcp][overmap][notes][path]") {
+    const auto mark = map_mark{.name = GENERATE(as<std::string>(), "explored", "path")};
+    CAPTURE(mark.name);
     const auto boundary = map_boundary{};
     auto test = fixture{};
     REQUIRE(test.authority.publish_boundary());
     const auto at = get_avatar().abs_omt_pos();
     auto& buffer = ACTIVE_OVERMAP_BUFFER;
     buffer.get_om_global(at);
-    const auto initial = buffer.is_explored(at);
+    const auto initial = mark.is_set(at);
     const auto set = nlohmann::json{
         {"epoch", test.authority.epoch()},
         {"at", {{"dim", ""}, {"x", at.x()}, {"y", at.y()}, {"z", at.z()}}},
-        {"explored", !initial}};
+        {mark.name, !initial}};
     test.poll(hello);
     const auto refused = [&](const nlohmann::json& params, const int id) {
-        test.poll(rpc("exp.overmap.explored", params.dump(), std::to_string(id)));
+        test.poll(rpc("exp.overmap." + mark.name, params.dump(), std::to_string(id)));
         return answer(test.output.str(), id).at("error");
     };
     auto invalid = set;
     invalid["epoch"] = "epoch:old";
     CHECK(contains(refused(invalid, 2).dump(), "stale_epoch"));
     invalid = set;
-    invalid["explored"] = 1;
+    invalid[mark.name] = 1;
     CHECK(refused(invalid, 3).at("code") == -32602);
     invalid = set;
-    invalid["extra"] = true;
+    // Each method knows its own mark only.
+    invalid[mark.name == "path" ? "explored" : "path"] = true;
     CHECK(refused(invalid, 4).at("code") == -32602);
     invalid = set;
     invalid["at"]["z"] = OVERMAP_HEIGHT + 1;
@@ -2425,7 +2452,7 @@ TEST_CASE("exp.overmap.explored refuses invalid targets and edits", "[mcp][overm
     invalid["at"]["x"] = 1 << 23;
     const auto count = buffer.loaded_overmaps().size();
     CHECK(refused(invalid, 7).contains("message"));
-    invalid.erase("explored");
+    invalid.erase(mark.name);
     CHECK(refused(invalid, 8).contains("message"));
     CHECK(buffer.loaded_overmaps().size() == count);
     invalid = set;
@@ -2434,7 +2461,7 @@ TEST_CASE("exp.overmap.explored refuses invalid targets and edits", "[mcp][overm
     invalid = set;
     invalid["at"]["extra"] = 1;
     CHECK(refused(invalid, 11).at("code") == -32602);
-    CHECK(buffer.is_explored(at) == initial);
+    CHECK(mark.is_set(at) == initial);
     game_session::set_running(false);
     REQUIRE(test.authority.publish_boundary());
     auto menu = set;

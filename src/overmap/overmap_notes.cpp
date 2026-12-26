@@ -90,31 +90,55 @@ auto read_squares(bool (&squares)[OMAPX][OMAPY], const nlohmann::json& runs) -> 
     if (next != OMAPX * OMAPY) { throw std::runtime_error("incomplete map layer"); }
 }
 
+struct mark_kind {
+    /// The member of a request and of its answer. The method is `notes.` and this name.
+    const char* name;
+    auto (overmap::*cached)(const tripoint_om_omt&) -> bool&;
+};
+constexpr auto exploration = mark_kind{.name = "explored", .cached = &overmap::explored};
+constexpr auto travel_path = mark_kind{.name = "path", .cached = &overmap::path};
+
+struct wanted_mark {
+    const mark_kind& kind;
+    std::optional<bool> value;
+};
+
 /// The cached layer supplies map reads and searches. Only the server can authorize a change.
-auto mark(const overmap_with_local_coords& square, std::optional<bool> value)
-    -> std::expected<exploration_result, std::string> {
+auto mark(const overmap_with_local_coords& square, const wanted_mark& wanted)
+    -> std::expected<mark_result, std::string> {
     if (!square || square.om->failed_to_load() || !overmap::inbounds(square.local)) {
         return std::unexpected(not_loaded());
     }
+    const auto& [kind, value] = wanted;
     const auto lock = std::lock_guard(copy_lock);
-    auto& cached = square.om->explored(square.local);
-    if (!value || cached == *value) { return exploration_result{.explored = cached}; }
+    auto& cached = (square.om->*kind.cached)(square.local);
+    if (!value || cached == *value) { return mark_result{.marked = cached}; }
     const auto pos = square.om->pos();
     const auto at = project_combine(pos, square.local);
     const auto& dimension = square.om->get_dimension_id();
     try {
         const auto answer = g->get_active_world()->request(
-            "notes.explored",
+            std::string("notes.") + kind.name,
             {{"player", player()},
              {"dimension", dimension.str()},
              {"at", {at.x(), at.y(), at.z()}},
-             {"explored", *value}});
-        const auto accepted = answer.result.at("explored").get<bool>();
-        if (accepted != *value) { throw std::runtime_error("exploration mark was not applied"); }
+             {kind.name, *value}});
+        const auto accepted = answer.result.at(kind.name).get<bool>();
+        if (accepted != *value) { throw std::runtime_error("the mark was not applied"); }
         cached = accepted;
         changed.emplace(dimension.str(), pos);
-        return exploration_result{.explored = cached, .changed = true};
+        return mark_result{.marked = cached, .changed = true};
     } catch (const std::exception& err) { return std::unexpected(err.what()); }
+}
+
+/// Mark a square for a client, which names the dimension that it shows.
+auto mark_for_client(const mark_request& request, const mark_kind& kind)
+    -> std::expected<mark_result, std::string> {
+    if (!request.dimension.empty() && request.dimension != g->get_current_dimension_id().str()) {
+        return std::unexpected(_("That square is in another dimension."));
+    }
+    return mark(ACTIVE_OVERMAP_BUFFER.get_existing_om_global(request.at),
+                {.kind = kind, .value = request.value});
 }
 
 auto tell(const world& in, const nlohmann::json& who) -> void {
@@ -148,8 +172,8 @@ person_request::person_request(): outer(std::exchange(by_person, true)) {}
 
 person_request::~person_request() { by_person = outer; }
 
-/// Also takes the exploration marks and the seen squares. The latter are as the last save has them,
-/// so only an overmap that was just made may ask.
+/// Also takes the exploration marks, the path marks and the seen squares. The last are as the last
+/// save has them, so only an overmap that was just made may ask.
 auto read(const copy& notes) -> void {
     auto lock = std::unique_lock(copy_lock);
     const auto answer = g->get_active_world()->request(
@@ -158,11 +182,13 @@ auto read(const copy& notes) -> void {
          {"dimension", notes.dimension.str()},
          {"overmap", {notes.pos.x(), notes.pos.y()}},
          {"exploration", true},
-         {"discovery", true}});
+         {"discovery", true},
+         {"path", true}});
     const auto& levels = answer.result.at("levels");
     const auto& explored = answer.result.at("explored");
     const auto& visible = answer.result.at("visible");
-    for (const auto* const layers : {&explored, &visible}) {
+    const auto& path = answer.result.at("path");
+    for (const auto* const layers : {&explored, &visible, &path}) {
         if (!layers->is_array() || layers->size() != notes.layers.size()) {
             throw std::runtime_error("invalid map layers");
         }
@@ -171,31 +197,47 @@ auto read(const copy& notes) -> void {
         notes.layers[i].notes = level_of(levels.at(i));
         read_squares(notes.layers[i].explored, explored.at(i));
         read_squares(notes.layers[i].visible, visible.at(i));
+        read_squares(notes.layers[i].path, path.at(i));
     }
     // The server gave up damaged squares and kept the rest: the land is lost too, or the world has
     // loose files. The save keeps a copy of the original. In any other world the server refuses the
     // request, and the overmap never replaces the document.
     const auto warning = answer.result.value("discovery_warning", std::string{});
+    const auto path_warning = answer.result.value("path_warning", std::string{});
     // The message can wait for a key, and other threads need the lock.
     lock.unlock();
     if (!warning.empty()) {
         debugmsg("what was seen of overmap %s is lost: %s", notes.pos.to_string(), warning);
     }
+    if (!path_warning.empty()) {
+        debugmsg("the path marks of overmap %s are lost: %s", notes.pos.to_string(), path_warning);
+    }
 }
 
 auto toggle_explored(const overmap_with_local_coords& square) -> void {
-    const auto result = mark(square, !square.om->is_explored(square.local));
+    const auto result =
+        mark(square, {.kind = exploration, .value = !square.om->is_explored(square.local)});
     if (!result) {
         calculation::tell_player(
             string_format(_("The exploration mark was not changed: %s"), result.error()));
     }
 }
 
-auto explore(const exploration_request& request) -> std::expected<exploration_result, std::string> {
-    if (!request.dimension.empty() && request.dimension != g->get_current_dimension_id().str()) {
-        return std::unexpected(_("That square is in another dimension."));
+auto toggle_path(const overmap_with_local_coords& square) -> void {
+    const auto result =
+        mark(square, {.kind = travel_path, .value = !square.om->is_path(square.local)});
+    if (!result) {
+        calculation::tell_player(
+            string_format(_("The path mark was not changed: %s"), result.error()));
     }
-    return mark(ACTIVE_OVERMAP_BUFFER.get_existing_om_global(request.at), request.value);
+}
+
+auto explore(const mark_request& request) -> std::expected<mark_result, std::string> {
+    return mark_for_client(request, exploration);
+}
+
+auto mark_path(const mark_request& request) -> std::expected<mark_result, std::string> {
+    return mark_for_client(request, travel_path);
 }
 
 auto change(const copy& notes, const change_request& wanted) -> void {

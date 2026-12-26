@@ -8,23 +8,28 @@
 
 struct overmap_with_local_coords;
 
+/// The marks that a person sets on overmap squares. exp-server owns them, as it owns the notes.
 namespace overmap_notes {
 
 /// Only the overmap screen asks for a toggle. An RPC retry names a value instead.
 auto toggle_explored(const overmap_with_local_coords& square) -> void;
+/// The same for the mark that makes a square as cheap to travel as a road.
+auto toggle_path(const overmap_with_local_coords& square) -> void;
 
-struct exploration_request {
+struct mark_request {
     std::string dimension;
     tripoint_abs_omt at;
-    std::optional<bool> value;
+    /// Nothing to only read the mark.
+    std::optional<bool> value = std::nullopt;
 };
 
-struct exploration_result {
-    bool explored;
+struct mark_result {
+    bool marked;
     bool changed = false;
 };
 
 /// Read or set a mark on an existing overmap without opening a screen.
-auto explore(const exploration_request& request) -> std::expected<exploration_result, std::string>;
+auto explore(const mark_request& request) -> std::expected<mark_result, std::string>;
+auto mark_path(const mark_request& request) -> std::expected<mark_result, std::string>;
 
 } // namespace overmap_notes

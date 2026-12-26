@@ -442,8 +442,7 @@ auto overmapbuffer::is_path(const tripoint_abs_omt& p) -> bool {
 }
 
 void overmapbuffer::toggle_path(const tripoint_abs_omt& p) {
-    const overmap_with_local_coords om_loc = get_om_global(p);
-    om_loc.om->path(om_loc.local) = !om_loc.om->path(om_loc.local);
+    overmap_notes::toggle_path(get_om_global(p));
 }
 
 auto overmapbuffer::has_horde(const tripoint_abs_omt& p) -> bool {

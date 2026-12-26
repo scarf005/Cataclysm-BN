@@ -602,10 +602,11 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     const auto step = request.method == "exp.squad.step";
     const auto note = request.method == "exp.overmap.note";
     const auto explored = request.method == "exp.overmap.explored";
+    const auto travel_path = request.method == "exp.overmap.path";
     const auto autosave = request.method == "exp.options.autosave";
     const auto profile = request.method == "exp.options.profile";
     if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !explored
-        && !autosave && !profile) {
+        && !travel_path && !autosave && !profile) {
         return server::call_method(request);
     }
     const auto fail = [&](const error reason) {
@@ -914,7 +915,9 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         if (wire.size() > maximum_inline_bytes) { return fail(error::resource_limit); }
         return rpc::make_result(request, wire);
     }
-    if (note || explored) {
+    if (note || explored || travel_path) {
+        // The member that holds the mark, in the request and in the answer.
+        const auto* const mark = travel_path ? "path" : "explored";
         const auto frame = nlohmann::json::parse(params, nullptr, false);
         const auto at = overmap_square(frame);
         if (!at) { return invalid(); }
@@ -925,8 +928,8 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
                 || (frame.contains("was") && !frame.at("was").is_string())) {
                 return invalid();
             }
-        } else if (!only_members(frame, {"epoch", "at", "explored"})
-                   || (frame.contains("explored") && !frame.at("explored").is_boolean())) {
+        } else if (!only_members(frame, {"epoch", "at", mark})
+                   || (frame.contains(mark) && !frame.at(mark).is_boolean())) {
             return invalid();
         }
         const auto current = session_.current();
@@ -944,12 +947,12 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
                 return refused(*reason);
             }
         } else {
-            auto value = std::optional<bool>{};
-            if (frame.contains("explored")) { value = frame.at("explored").get<bool>(); }
-            const auto result = overmap_notes::explore(
-                {.dimension = dimension, .at = *at, .value = value});
+            auto wanted = overmap_notes::mark_request{.dimension = dimension, .at = *at};
+            if (frame.contains(mark)) { wanted.value = frame.at(mark).get<bool>(); }
+            const auto result =
+                travel_path ? overmap_notes::mark_path(wanted) : overmap_notes::explore(wanted);
             if (!result) { return refused(result.error()); }
-            wire = nlohmann::json{{"at", position}, {"explored", result->explored}}.dump();
+            wire = nlohmann::json{{"at", position}, {mark, result->marked}}.dump();
             if (!result->changed) { return rpc::make_result(request, wire); }
         }
         // Refresh the open overmap screen too, without opening or closing any screen.

@@ -28,6 +28,7 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "uistate.h"
+#include "world.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -664,6 +665,48 @@ TEST_CASE(
     });
     ui::omap::display_zones(center, center, 0);
     zone_manager::reset_manager();
+}
+
+/// The key on the overmap is how a player marks a path. The screen must show what the server took:
+/// it takes no change while a save is open, so the player is told and the mark stays. After the
+/// save the same key works again.
+TEST_CASE("the overmap key marks a path", "[overmap_screen][notes][path]") {
+    const auto world = fixed_world{};
+    const auto guard = screen_guard{};
+    auto* const saves = g->get_active_world();
+    const auto end_save = on_out_of_scope([&] { saves->rollback_save_tx(); });
+    auto step = 0;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        const auto screen = ec::top_screen(captured());
+        const auto shown = [&] { return toggle(screen, "TOGGLE_MARK_PATH").value; };
+        switch (step++) {
+            case 0:
+                CHECK(shown() == "Off");
+                return run_action("TOGGLE_MARK_PATH");
+            case 1:
+                CHECK(shown() == "On");
+                CHECK(ACTIVE_OVERMAP_BUFFER.is_path(world.center));
+                saves->start_save_tx();
+                return run_action("TOGGLE_MARK_PATH");
+            case 2:
+                CHECK(client_screen_test::top_json().dump().contains(
+                    "The path mark was not changed"));
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            case 3:
+                CHECK(shown() == "On");
+                saves->rollback_save_tx();
+                return run_action("TOGGLE_MARK_PATH");
+            case 4:
+                CHECK(shown() == "Off");
+                CHECK_FALSE(ACTIVE_OVERMAP_BUFFER.is_path(world.center));
+                return run_action("QUIT");
+            default:
+                FAIL("the overmap outlived its quit");
+                return run_action("QUIT");
+        }
+    });
+    ui::omap::display();
+    CHECK(step == 5);
 }
 
 /// A client can change a note while the screen is open, and the screen says so at once.

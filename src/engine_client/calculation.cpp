@@ -73,9 +73,11 @@ constexpr auto in_use_code = -32002;
 
 /// The longest line with an answer. exp-server has the same limits.
 auto longest_answer(const std::string& name) -> size_t {
+    // Three masks of an overmap where every square differs from the last one need about 20 MB.
+    if (name == "notes.read") { return size_t{24} * 1024 * 1024; }
     constexpr auto families = std::array{"records.", "scores.", "kills.", "diary."};
     const auto is_long =
-        name == "overmap.generate/1" || name == "mapgen.generate/1" || name == "notes.read"
+        name == "overmap.generate/1" || name == "mapgen.generate/1"
         || std::ranges::any_of(families, [&](const auto* const family) {
                return name.starts_with(family);
            });

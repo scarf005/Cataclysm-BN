@@ -398,11 +398,13 @@ TEST_CASE("the save does not read a seen document to find it", "[overmap][notes]
     CHECK(capture_debugmsg_during([] { overmap_notes::write_unsaved(); }) == "");
 }
 
-/// The server cannot read these notes or seen squares. Their overmap is then never saved, or the
-/// server would refuse the whole save, and a blank map would replace what the player saw.
+/// The server cannot read these notes, seen squares or path marks. Their overmap is then never
+/// saved, or the server would refuse the whole save, and a blank map would replace what the player
+/// saw.
 TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
     const auto member =
-        GENERATE(as<std::string>(), R"("notes":[5])", R"("visible":[[[true,32400]]])");
+        GENERATE(as<std::string>(), R"("notes":[5])", R"("visible":[[[true,32400]]])",
+                 R"("path":[[[true,32400]]])");
     CAPTURE(member);
     clear_all_state();
     const auto source = own_dimension("readable");
@@ -841,7 +843,7 @@ struct lost_land {
             const auto at = dim.buffer().get_om_global(first);
             at.om->seen(at.local) = true;
             dim.buffer().toggle_explored(first);
-            at.om->path(at.local) = true;
+            dim.buffer().toggle_path(first);
             at.om->add_extra(at.local, extra);
         }
         dim.buffer().add_note(first, "cache");
@@ -886,6 +888,28 @@ struct lost_land {
     std::string folder = g->get_active_world()->info->folder_path();
     string_id<map_extra> extra = string_id<map_extra>("mx_test_path_cost");
 };
+
+struct old_files {
+    std::string seen;
+    /// Empty when the save lost it.
+    std::string land = {};
+};
+
+/// Put the files of the overmap of `first` in the save, as an older game left them. No overmap of
+/// `dim` may have been open before: the server would know its marks, and refuse a document with
+/// others.
+auto leave_files(const own_dimension& dim, const old_files& files) -> void {
+    auto* const world = g->get_active_world();
+    const auto pos = project_to<coords::om>(first.xy());
+    world->start_save_tx();
+    if (!files.land.empty()) {
+        world->write_overmap(dim.id.str(), pos, [&](std::ostream& out) { out << files.land; });
+    }
+    world->write_overmap_player_visibility(dim.id.str(), pos, [&](std::ostream& out) {
+        out << files.seen;
+    });
+    world->commit_save_tx();
+}
 
 } // namespace
 
@@ -989,6 +1013,198 @@ TEST_CASE("an overmap made anew loses only damaged seen squares", "[overmap][not
     CHECK(capture_debugmsg_during([&] { dim.reopen(first); }) == "");
     check_rest();
     CHECK(dim.buffer().seen(second));
+}
+
+/// Only the path marks of the document are damaged, and the land is lost. The player is told once,
+/// the marks are gone, and everything else that the character had there stays.
+TEST_CASE("an overmap made anew loses only damaged path marks", "[overmap][notes][path][save]") {
+    clear_all_state();
+    const auto source = own_dimension("whole_paths");
+    const auto dim = own_dimension("paths");
+    const auto saved = lost_land(source).seen_document();
+    const auto header = saved.substr(0, saved.find('\n') + 1);
+    auto members = nlohmann::ordered_json::parse(saved.substr(header.size()));
+    members["path"] = nlohmann::ordered_json::parse("[[[true,32400]]]");
+    leave_files(dim, {.seen = header + members.dump()});
+
+    const auto check_rest = [&] {
+        const auto at = dim.buffer().get_om_global(first);
+        CHECK_FALSE(at.om->failed_to_load());
+        CHECK(at.om->seen(at.local));
+        CHECK(at.om->explored(at.local));
+        CHECK(at.om->has_extra(at.local));
+        CHECK(at.om->note(at.local) == "cache");
+    };
+    const auto told = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
+    CHECK_THAT(told, Catch::Matchers::Contains("the path marks of overmap"));
+    CHECK_FALSE(dim.buffer().is_path(first));
+    check_rest();
+
+    // The save replaces the damaged marks, so nothing is told again.
+    dim.buffer().toggle_path(second);
+    dim.save(first);
+    CHECK(capture_debugmsg_during([&] { dim.reopen(first); }) == "");
+    CHECK_FALSE(dim.buffer().is_path(first));
+    CHECK(dim.buffer().is_path(second));
+    check_rest();
+}
+
+/// A mark is set and cleared again on an overmap that was never saved, and then on a saved one. The
+/// server holds it, so every reload must show the last change, also before a save.
+TEST_CASE("path marks survive a region reload", "[overmap][notes][path][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("route");
+    dim.buffer().toggle_path(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().is_path(first));
+    CHECK_FALSE(dim.buffer().is_path(second));
+
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().is_path(first));
+    dim.buffer().toggle_path(first);
+    dim.buffer().toggle_path(second);
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().is_path(first));
+    CHECK(dim.buffer().is_path(second));
+}
+
+/// The marks belong to one character and one dimension. Another character on the saved overmap has
+/// none, and the save must be able to write their marks after the overmap has left memory.
+TEST_CASE("path marks stay with the character and the dimension", "[overmap][notes][path][save]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto name = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(name); });
+    const auto dim = own_dimension("mine");
+    const auto elsewhere = own_dimension("elsewhere");
+    dim.buffer().toggle_path(first);
+    dim.save(first);
+    elsewhere.buffer().get_om_global(first);
+    CHECK_FALSE(elsewhere.buffer().is_path(first));
+
+    const auto other = "notes_path" + get_pid_string();
+    you.set_save_id(other);
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().is_path(first));
+    dim.buffer().toggle_path(second);
+    dim.forget();
+    REQUIRE(g->save(false));
+    dim.reopen(first);
+    CHECK_FALSE(dim.buffer().is_path(first));
+    CHECK(dim.buffer().is_path(second));
+
+    you.set_save_id(name);
+    dim.reopen(first);
+    CHECK(dim.buffer().is_path(first));
+    CHECK_FALSE(dim.buffer().is_path(second));
+}
+
+/// An overmap that did not load is never saved, so a mark on it would be lost. The player must be
+/// told, and nothing may look marked.
+TEST_CASE("a path mark on an overmap that did not load is refused", "[overmap][notes][path]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("unmarked");
+    open_broken(dim.id, first);
+
+    auto shown = std::string{};
+    {
+        const auto screen = screen_guard{};
+        open_stack([&] { dim.buffer().toggle_path(first); },
+                   [&](const snapshot_t&, const screen_view&) {
+                       shown += top_json().dump();
+                       return input_event(KEY_ESCAPE, input_event_t::keyboard);
+                   });
+    }
+
+    CHECK_THAT(shown, Catch::Matchers::Contains("The path mark was not changed"));
+    CHECK_THAT(shown, Catch::Matchers::Contains("could not be loaded"));
+    CHECK_FALSE(dim.buffer().is_path(first));
+}
+
+/// Travel prices a marked square as a road. The straight way through a forest is cheapest without
+/// marks, and a marked way beside it is cheaper. Plans the route with the search that the overmap
+/// screen uses, before and after the marks, after a reload, and with the marks removed.
+TEST_CASE("travel follows path marks", "[overmap][notes][path][travel_path]") {
+    clear_all_state();
+    const auto dim = own_dimension("travel");
+    constexpr auto length = 6;
+    const auto goal = first + point(length, 0);
+    auto marks = std::vector<tripoint_abs_omt>{};
+    for (const auto x : std::views::iota(0, length + 1)) {
+        marks.push_back(first + point(x, 1));
+        // Travel uses only seen squares, so nothing around the two rows matters.
+        for (const auto& at : {first + point(x, 0), marks.back()}) {
+            dim.buffer().ter_set(at, oter_id("forest"));
+            dim.buffer().delete_extra(at);
+            dim.buffer().set_seen(at, true);
+        }
+    }
+    const auto marked_on_route = [&] {
+        const auto route =
+            dim.buffer().get_travel_path(first, goal, overmap_path_params::for_player());
+        REQUIRE_FALSE(route.empty());
+        return std::ranges::count_if(marks, [&](const auto& at) {
+            return std::ranges::contains(route, at);
+        });
+    };
+    const auto toggle_all = [&] {
+        for (const auto& at : marks) { dim.buffer().toggle_path(at); }
+    };
+
+    CHECK(marked_on_route() == 0);
+    toggle_all();
+    CHECK(marked_on_route() == length + 1);
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(marked_on_route() == length + 1);
+    toggle_all();
+    CHECK(marked_on_route() == 0);
+}
+
+/// Squares that differ from each neighbour make the longest answer. In all three masks and on every
+/// level it is longer than 16 MiB, and the overmap must still open. The document is written as an
+/// old save has it, because setting each mark alone would take a request for each square.
+TEST_CASE("the longest map masks can be read", "[overmap][notes][path][save]") {
+    clear_all_state();
+    const auto source = own_dimension("plain");
+    const auto dim = own_dimension("checkered");
+    source.buffer().get_om_global(first);
+    source.save(first);
+    auto land = std::string{};
+    REQUIRE(g->get_active_world()->read_overmap(
+        source.id.str(), project_to<coords::om>(first.xy()),
+        [&](std::istream& in) { land.assign(std::istreambuf_iterator<char>(in), {}); }));
+    auto level = std::string{"["};
+    for (const auto i : std::views::iota(0, OMAPX * OMAPY)) {
+        level += i % 2 == 0 ? "[true,1]," : "[false,1],";
+    }
+    level.back() = ']';
+    auto mask = std::string{"["};
+    for (auto z = 0; z < OVERMAP_LAYERS; ++z) { mask += level + ","; }
+    mask.back() = ']';
+    REQUIRE(mask.size() * 3 > size_t{16} * 1024 * 1024);
+    REQUIRE(mask.size() * 3 < size_t{24} * 1024 * 1024);
+    leave_files(
+        dim,
+        {.seen = "# version 33\n{\"visible\":" + mask + ",\"explored\":" + mask
+               + ",\"path\":" + mask + "}",
+         .land = land});
+
+    CHECK(capture_debugmsg_during([&] { dim.buffer().get_om_global(first); }) == "");
+    // An even number of squares in each row, so the columns alternate.
+    const auto at = dim.buffer().get_om_global(first);
+    REQUIRE_FALSE(at.om->failed_to_load());
+    for (const auto x : {0, 1, OMAPX - 1}) {
+        for (const auto z : {-OVERMAP_DEPTH, OVERMAP_HEIGHT}) {
+            CAPTURE(x, z);
+            const auto square = tripoint_om_omt(x, OMAPY - 1, z);
+            CHECK(at.om->seen(square) == (x % 2 == 0));
+            CHECK(at.om->is_explored(square) == (x % 2 == 0));
+            CHECK(at.om->is_path(square) == (x % 2 == 0));
+        }
+    }
 }
 
 TEST_CASE("the repair message says what becomes of a lost overmap", "[save]") {
