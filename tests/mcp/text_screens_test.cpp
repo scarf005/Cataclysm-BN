@@ -173,6 +173,7 @@ TEST_CASE(
     get_help().load();
     const auto guard = screen_guard{};
     auto stage = 0;
+    auto read = std::string{};
     open_stack(
         [] { get_help().display_help(); },
         [&](const snapshot_t&, const ec::screen_view& screen) {
@@ -186,13 +187,17 @@ TEST_CASE(
                     }
                     const auto& rows = body_of<ec::list_body>(screen, "help:topics").rows;
                     REQUIRE(rows.size() > 2);
-                    return invoke_event(screen, "help:topic", {.row = rows[2].id});
+                    // A marked row, so Return reads a topic at once.
+                    CHECK(screen.focus_row == rows[0].id);
+                    read = rows[2].id;
+                    return invoke_event(screen, "help:topic", {.row = read});
                 }
                 case 1:
                     CHECK(screen.kind == "scrollable_text");
                     return run_action("QUIT");
                 default:
                     CHECK(screen.kind == "help");
+                    CHECK(screen.focus_row == read);
                     return run_action("QUIT");
             }
         });

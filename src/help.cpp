@@ -148,6 +148,8 @@ void help::display_help()
 
     // A topic is named by its order in the help data, the index its hotkeys share.
     const auto topic_id = []( const int order ) { return "topic:" + std::to_string( order ); };
+    // The row a client marks: the topic read last, so its Return reads a topic at once.
+    auto marked = help_texts.empty() ? 0 : help_texts.begin()->first;
     const auto screen = engine_client::screen_scope( ctxt, "help", { .view = [&]( const engine_client::boundary_state & )
     {
         namespace ec = engine_client;
@@ -171,11 +173,13 @@ void help::display_help()
                 ec::key_affordance(),
             },
             .focus_component = "help:topics",
+            .focus_row = topic_id( marked ),
         };
     }
                                                                    } );
 
     const auto show_topic = [&]( const size_t i ) {
+        marked = static_cast<int>( i );
         std::vector<std::string> i18n_help_texts;
         i18n_help_texts.reserve( help_texts[i].second.size() );
         std::transform( help_texts[i].second.begin(), help_texts[i].second.end(),
