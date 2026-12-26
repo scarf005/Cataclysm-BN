@@ -1,6 +1,7 @@
 #include "mcp/mcp_engine_server.h"
 
 #include "avatar.h"
+#include "engine_client/autosave.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_panels.h"
 #include "engine_client/engine_client_wire.h"
@@ -609,7 +610,8 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     const auto order = request.method == "exp.squad.order";
     const auto step = request.method == "exp.squad.step";
     const auto note = request.method == "exp.overmap.note";
-    if (!request.method.starts_with("bn.") && !status && !order && !step && !note) {
+    const auto autosave = request.method == "exp.options.autosave";
+    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !autosave) {
         return server::call_method(request);
     }
     const auto fail = [&](const error reason) {
@@ -686,6 +688,55 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         return rpc::make_result(request, serialize_hello(reply));
     }
     if (!hello_) { return fail(error::negotiation_failed); }
+    const auto refused = [&](const std::string& reason) -> reply {
+        const auto data = serialize_application_error({.at = session_.at()});
+        if (!data) { return std::unexpected(rpc::output_error::invalid_value); }
+        return rpc::make_error(
+            {.id = request.id,
+             .code = rpc::error_code::application_error,
+             .data = *data,
+             .reason = reason});
+    };
+    if (autosave) {
+        const auto args = nlohmann::json::parse(params, nullptr, false);
+        if (!only_members(args, {"epoch", "was", "value"}) || !args.contains("epoch")
+            || !args.at("epoch").is_string()) {
+            return invalid();
+        }
+        const auto change = args.size() != 1;
+        if (change
+            && (args.size() != 3 || !args.at("was").is_boolean() || !args.at("value").is_boolean()
+                || args.at("was") == args.at("value"))) {
+            return invalid();
+        }
+        if (args.at("epoch").get<std::string>() != session_.epoch()) { return fail(error::stale_epoch); }
+        const auto state = session_.boundary();
+        if (!state) { return fail(state.error()); }
+        const auto option = autosave_setting();
+        if (!option) { return fail(error::not_ready); }
+        // The old options window holds a copy it can restore on cancel. Its nested prompts and
+        // other inputs also keep the profile read-only until the map or main menu is alone.
+        const auto writable =
+            option->editable && !polling_ && !pending_response_ && !walk_ && !host_.has_input()
+            && !session_.has_received() && state->ready.accepts_interaction_commands
+            && state->ready.phase != "loading" && state->id == live_boundary_of(session_.epoch())
+            && state->stack && state->stack->size() == 1
+            && (state->stack->back().kind == "map" || state->stack->back().kind == "main_menu");
+        if (change) {
+            if (!writable) { return fail(error::not_ready); }
+            if (args.at("was") != option->enabled) { return fail(error::stale_revision); }
+            if (const auto reason = set_autosave(args.at("value").get<bool>())) {
+                return refused(*reason);
+            }
+        }
+        const auto enabled = change ? args.at("value").get<bool>() : option->enabled;
+        auto result = nlohmann::
+            json{{"enabled", enabled}, {"title", option->title}, {"tooltip", option->tooltip}};
+        if (writable) {
+            result["set"] = {{"epoch", session_.epoch()}, {"was", enabled}, {"value", !enabled}};
+        }
+        return rpc::make_result(request, result.dump());
+    }
     if (status || order || step) {
         const auto state = session_.boundary();
         const auto ready = state && state->ready.game_ready && g;
@@ -842,15 +893,7 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         if (!current) { return fail(current.error()); }
         if (decoded->epoch != current->at.epoch) { return fail(error::stale_epoch); }
         if (!current->value.interaction.ready.game_ready) { return fail(error::not_ready); }
-        if (const auto reason = overmap_notes::apply(decoded->wanted)) {
-            const auto data = serialize_application_error({.at = session_.at()});
-            if (!data) { return std::unexpected(rpc::output_error::invalid_value); }
-            return rpc::make_error(
-                {.id = request.id,
-                 .code = rpc::error_code::application_error,
-                 .data = *data,
-                 .reason = *reason});
-        }
+        if (const auto reason = overmap_notes::apply(decoded->wanted)) { return refused(*reason); }
         // The notes are part of what the client reads, the open overmap screen among it.
         if (const auto published = session_.publish_boundary(!polling_); !published) {
             return fail(published.error());

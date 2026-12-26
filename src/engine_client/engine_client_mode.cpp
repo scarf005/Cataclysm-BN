@@ -3,6 +3,8 @@
 #include "avatar.h"
 #include "cached_options.h"
 #include "effect.h"
+#include "engine_client/autosave.h"
+#include "engine_client/calculation.h"
 #include "game.h"
 #include "game_client/client_interaction_data.h"
 #include "input.h"
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <functional>
 #include <ranges>
+#include <stdexcept>
 #include <string_view>
 
 namespace engine_client {
@@ -264,6 +267,40 @@ auto find_mode(const std::vector<mode_def>& defs, const std::string& id) -> cons
     return found == defs.end() ? nullptr : &*found;
 }
 } // namespace
+
+auto has_profile_server() -> bool {
+    const auto& server = calculation::configured_server();
+    return server.port != 0 && server.generation != 0;
+}
+
+auto autosave_setting() -> std::optional<autosave_option> {
+    auto& settings = get_options();
+    if (!settings.has_option("AUTOSAVE")) { return std::nullopt; }
+    const auto& option = settings.get_option("AUTOSAVE");
+    if (option.getType() != "bool" || option.is_hidden()) { return std::nullopt; }
+    return autosave_option{
+        .enabled = option.value_as<bool>(),
+        .editable = has_profile_server() && !settings.external_overrides.contains("AUTOSAVE")
+                 && (!option.hasPrerequisite() || option.checkPrerequisite()),
+        .title = option.getMenuText(),
+        .tooltip = option.getTooltip()};
+}
+
+/// The profile belongs to the server. Only update the game's copy after the server has saved it,
+/// so that a later save of another option cannot undo the change.
+auto set_autosave(const bool value) -> std::optional<std::string> {
+    try {
+        const auto saved =
+            calculation::ask_world("profile.autosave", {{"was", !value}, {"value", value}});
+        if (!saved) { return saved.error(); }
+        // A malformed success may already have changed the file. Stop as for a lost connection.
+        calculation::decode_or_fail("profile.autosave", saved->result, [value](const auto& result) {
+            if (result.at("enabled") != value) { throw std::runtime_error("wrong autosave value"); }
+        });
+    } catch (const calculation::world_in_use& err) { return err.what(); }
+    get_options().get_option("AUTOSAVE").setValue(std::string{value ? "true" : "false"});
+    return std::nullopt;
+}
 
 auto engine_modes() -> std::vector<mode_value> {
     return mode_defs() | std::views::transform(&mode_def::shown) | std::ranges::to<std::vector>();

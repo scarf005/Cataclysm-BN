@@ -18,6 +18,7 @@
 #include "messages.h"
 #include "npc.h"
 #include "npctalk.h"
+#include "options.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
@@ -2199,6 +2200,66 @@ auto reason_of(const std::string& output, const int id) -> std::string {
 }
 
 } // namespace
+
+/// A client sees the actual profile choice but cannot write through a prompt or send a stale edit.
+/// None of the rejected requests may reach the profile writer or spend a turn.
+TEST_CASE("exp.options.autosave checks the offered choice at the boundary", "[mcp][autosave]") {
+    const auto& option = get_options().get_option("AUTOSAVE");
+    const auto enabled = option.value_as<bool>();
+    const auto turn = calendar::turn;
+    auto test = fixture{};
+    const auto query = nlohmann::json{{"epoch", test.authority.epoch()}};
+    const auto set =
+        nlohmann::json{{"epoch", test.authority.epoch()}, {"was", enabled}, {"value", !enabled}};
+    const auto frame = [](const nlohmann::json& args, const int id) {
+        return rpc("exp.options.autosave", args.dump(), std::to_string(id));
+    };
+    SECTION("a prompt keeps the profile read-only") {
+        auto boundary = input_boundary{};
+        test.pump(hello + frame(query, 2) + frame(set, 3));
+        const auto result = answer(test.output.str(), 2).at("result");
+        CHECK(result.at("enabled") == enabled);
+        CHECK(result.at("title").get<std::string>() == option.getMenuText());
+        CHECK(result.at("tooltip").get<std::string>() == option.getTooltip());
+        CHECK_FALSE(result.contains("set"));
+        CHECK(contains(answer(test.output.str(), 3).at("error").dump(), "not_ready"));
+    }
+    SECTION("an activity is no input boundary") {
+        const auto boundary = map_boundary{};
+        REQUIRE(test.authority.publish_boundary());
+        test.poll(hello + frame(query, 2) + frame(set, 3));
+        CHECK_FALSE(answer(test.output.str(), 2).at("result").contains("set"));
+        CHECK(contains(answer(test.output.str(), 3).at("error").dump(), "not_ready"));
+    }
+    SECTION("the client must return an offered change of this session") {
+        const auto boundary = map_boundary{};
+        auto stale = set;
+        stale["was"] = !enabled;
+        stale["value"] = enabled;
+        auto text = set;
+        text["value"] = "true";
+        auto extra = set;
+        extra["file"] = "elsewhere";
+        auto partial = query;
+        partial["value"] = !enabled;
+        test.pump(
+            hello + frame(query, 2) + frame(stale, 3) + frame({{"epoch", "old"}}, 4)
+            + frame(text, 5) + frame(extra, 6) + frame(partial, 7));
+        const auto out = test.output.str();
+        if (answer(out, 1).at("result").at("capabilities").contains("game_autosave")) {
+            CHECK(answer(out, 2).at("result").at("set") == set);
+            CHECK(contains(answer(out, 3).at("error").dump(), "stale_revision"));
+        } else {
+            CHECK_FALSE(answer(out, 2).at("result").contains("set"));
+            CHECK(contains(answer(out, 3).at("error").dump(), "not_ready"));
+        }
+        CHECK(contains(answer(out, 4).at("error").dump(), "stale_epoch"));
+        for (const auto id : {5, 6, 7}) { CHECK(reason_of(out, id) == "Invalid params"); }
+    }
+    CHECK(get_option<bool>("AUTOSAVE") == enabled);
+    CHECK(calendar::turn == turn);
+    CHECK(test.queued.empty());
+}
 
 /// A client window changes notes while the game goes on: no screen opens, no time passes and the
 /// character spends no moves, also in the middle of a turn.

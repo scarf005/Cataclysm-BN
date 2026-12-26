@@ -1,5 +1,6 @@
 #include "engine_client/engine_client_wire.h"
 
+#include "engine_client/autosave.h"
 #include "engine_client/engine_client_panels.h"
 #include "engine_client/tile_description.h"
 #include "mcp/mcp_jsonrpc.h"
@@ -416,6 +417,7 @@ auto serialize_hello(const hello_reply& reply) -> std::string {
          {{"frame_bytes", maximum_frame_bytes},
           {"cells_per_part", cells_per_part},
           {"cells_per_query", cells_per_query}}}};
+    if (has_profile_server()) { result["capabilities"]["game_autosave"] = true; }
     if (!engine.soundpack.empty()) {
         result["engine"]["sound"] = {{"soundpack", engine.soundpack}};
     }
