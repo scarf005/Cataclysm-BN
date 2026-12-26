@@ -127,15 +127,15 @@ void help::display_help()
                                           TERMY > FULL_SCREEN_HEIGHT ? ( TERMY - FULL_SCREEN_HEIGHT ) / 2 : 0 ) );
     };
 
-    ctxt.register_cardinal();
+    // Only what the loop answers is registered: a client offers the registered actions, and with
+    // no engine action on the arrows and Return its own list marks a topic and reads it.
     ctxt.register_action( "QUIT" );
-    ctxt.register_action( "CONFIRM" );
     // for the menu shortcuts
     ctxt.register_action( "ANY_INPUT" );
 
     std::string action;
 
-    // BN reads the key of a topic before the action bound to it, such as a step or QUIT. So no
+    // BN reads the key of a topic before the action bound to it, such as QUIT. So no
     // action is offered with such a key, and a client sends it as typed. A code past ASCII, such
     // as page down, is no topic key and must not be cut to one.
     const auto topic_keys = game_client::key_filter_scope( ctxt, [this]( const std::string &,
