@@ -1139,21 +1139,17 @@ auto overmap::note(const tripoint_om_omt& p) const -> const std::string& {
 }
 
 void overmap::add_note(const tripoint_om_omt& p, std::string message) {
-    overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
-        {.at = p, .change = {{"set", std::move(message)}}});
+    overmap_notes::change(notes_copy(), {.at = p, .change = {{"set", std::move(message)}}});
 }
 
 void overmap::mark_note_dangerous(const tripoint_om_omt& p, int radius, bool is_dangerous) {
     overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
+        notes_copy(),
         {.at = p, .change = {{"danger", {{"on", is_dangerous}, {"radius", radius}}}}});
 }
 
 void overmap::delete_note(const tripoint_om_omt& p) {
-    overmap_notes::change(
-        {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed},
-        {.at = p, .change = "delete"});
+    overmap_notes::change(notes_copy(), {.at = p, .change = "delete"});
 }
 
 auto overmap::find_notes(const int z, const std::string& text) -> std::vector<point_abs_omt> {
@@ -1189,24 +1185,12 @@ auto overmap::extra(const tripoint_om_omt& p) const -> const string_id<map_extra
     return (it != std::end(extras)) ? it->id : fallback;
 }
 
-void overmap::add_extra(const tripoint_om_omt& p, const string_id<map_extra>& id) {
+auto overmap::add_extra(const tripoint_om_omt& p, const string_id<map_extra>& id) -> bool {
     if (p.z() < -OVERMAP_DEPTH || p.z() > OVERMAP_HEIGHT) {
-        debugmsg("Attempting to add not to overmap for blank layer %d", p.z());
-        return;
+        debugmsg("Attempting to add a map extra to overmap for blank layer %d", p.z());
+        return false;
     }
-
-    auto& extras = layer[p.z() + OVERMAP_DEPTH].extras;
-    const auto it = std::find_if(begin(extras), end(extras), [&](const om_map_extra& n) {
-        return n.p == p.xy();
-    });
-
-    if (it == std::end(extras)) {
-        extras.emplace_back(om_map_extra{id, p.xy()});
-    } else if (!id.is_null()) {
-        it->id = id;
-    } else {
-        extras.erase(it);
-    }
+    return overmap_notes::place_extra(notes_copy(), {.at = p, .id = id});
 }
 
 void overmap::delete_extra(const tripoint_om_omt& p) {
@@ -1849,39 +1833,23 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         overmap::unserialize(fin, string_format("overmap terrain %d.%d", loc.x(), loc.y()));
     };
 
-    const auto plr_reader = [&](std::istream& fin) {
-        overmap::unserialize_view(fin, string_format("overmap visibility %d.%d", loc.x(), loc.y()));
-    };
-
-    if (g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) {
-        g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
-    } else {
-        generate(dim_id);
-        // A damaged save can lose an overmap and keep what the character saw of it. A damaged
-        // document must not keep the new land out of the save. After any other failed read the
-        // document may still be good, so the overmap counts as not loaded and replaces nothing.
-        try {
-            g->get_active_world()->read_overmap_player_visibility(dim_id.str(), loc, plr_reader);
-        } catch (const damaged_document& err) {
-            debugmsg("what was seen of overmap %s is lost: %s", loc.to_string(), err.what());
-        }
-    }
-    // Also for a new overmap: the server may hold notes that are not saved yet.
+    if (!g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) { generate(dim_id); }
+    // Also for a new overmap: the server may hold notes that are not saved yet, and a damaged save
+    // can lose an overmap and keep what the character saw of it. After a failed read the document
+    // may still be good, so the overmap counts as not loaded and replaces nothing.
     read_notes();
 }
 
-auto overmap::read_notes() -> void {
-    overmap_notes::read({.dimension = dimension_id_, .pos = loc, .layers = layer});
+auto overmap::notes_copy() -> overmap_notes::copy {
+    return {.dimension = dimension_id_, .pos = loc, .layers = layer, .load_failed = load_failed};
 }
+
+auto overmap::read_notes() -> void { overmap_notes::read(notes_copy()); }
 
 // Note: this may throw io errors from std::ofstream
 auto overmap::save(const dimension_id& dim_id) const -> void {
     if (load_failed) { return; }
-    g->get_active_world()
-        ->write_overmap_player_visibility(dim_id.str(), loc, [&](std::ostream& stream) {
-            serialize_view(stream);
-        });
-
+    overmap_notes::save_seen(dim_id, loc);
     g->get_active_world()->write_overmap(dim_id.str(), loc, [&](std::ostream& stream) {
         serialize(stream);
     });

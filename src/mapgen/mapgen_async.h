@@ -32,14 +32,8 @@ struct deferred_mapgen_hook {
     time_point when;
 };
 
-/**
- * Deferred autonote for a map extra placed on a worker thread.
- *
- * apply_map_extra() skips auto_note_settings (not thread-safe) when called
- * from a pool worker.  The relevant data is pushed here and processed on the
- * main thread by run_deferred_autonotes(), which mirrors the note-placement
- * logic that would have run inline on the main thread.
- */
+/// A map extra on a square that a map job made. exp-server hears of it, and it gets its note, only
+/// when the main thread takes the square. A square that is given up leaves neither.
 struct deferred_autonote {
     dimension_id dim;
     tripoint_abs_omt omt_pos;
@@ -136,17 +130,17 @@ struct mapgen_rng_seed_options {
 /// the work, or on the client: tiles makes the edge of the loaded area while it draws.
 auto mapgen_rng_seed(const mapgen_rng_seed_options& opts) -> unsigned int;
 
-/** Push an autonote entry from a worker thread (thread-safe). */
+/// Put the extra on the overmap. When exp-server accepts it, mark its kind as discovered and leave
+/// a note if the player wants one. Main thread only.
+auto record_extra(const deferred_autonote& entry) -> void;
+
+/// Leave an extra for the main thread. Any thread may call it.
 void push_deferred_autonote(deferred_autonote entry);
 
-/**
- * Drain all deferred autonotes and process each on the main thread.
- *
- * Calls set_discovered() and, when AUTO_NOTES / AUTO_NOTES_MAP_EXTRAS are
- * enabled, places the overmap note — identical to what apply_map_extra()
- * would have done inline on the main thread.
- *
- * Must be called on the main thread only (auto_note_settings is not thread-safe).
- * Called by submap_load_manager::update() and map::shift().
- */
+/// Record all extras that wait. Without an open world, or for a dimension that is gone, they are
+/// dropped. Called after map jobs, and before a save or a change of the world. Main thread only.
 void run_deferred_autonotes();
+
+/// Give the world all that waits: the extras, then the hooks, which see them as they do for a
+/// square made on this thread, then the zones. Main thread only.
+auto publish_deferred_mapgen() -> void;

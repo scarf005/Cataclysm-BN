@@ -20,7 +20,6 @@
 #include "output.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer_registry.h"
-#include "overmap/packed_masks.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
 #include "utils/unread_files.h"
@@ -599,9 +598,11 @@ auto world::rename_player( const std::string &from, const std::string &to ) -> b
     if( !file_name_limit::character_accepted( to, info->folder_path() ) ) {
         return false;
     }
+    const auto old_name = base64_encode( from );
+    const auto new_name = base64_encode( to );
     try {
-        request( "world.rename_player",
-        {{ "from", base64_encode( from ) }, { "to", base64_encode( to ) }} );
+        request( "world.rename_player", {{ "from", old_name }, { "to", new_name }} );
+        overmap_notes::rename_character( old_name, new_name );
         return true;
     } catch( const std::exception &err ) {
         popup( _( "The save file could not be renamed: %s" ), err.what() );
@@ -734,11 +735,7 @@ auto world::write( const json &name, file_write_fn writer ) const -> bool
     auto contents = std::ostringstream{};
     writer( contents );
     const auto save = is_save_tx_active() ? json( save_number ) : json{};
-    auto params = json{{ "save", save }, { "name", name }};
-    if( packed_masks( contents ) != 0 ) {
-        params["masks"] = 1;
-    }
-    request( "world.put", std::move( params ), contents.view() );
+    request( "world.put", {{ "save", save }, { "name", name }}, contents.view() );
     return true;
 }
 

@@ -32,7 +32,6 @@
 #include "overmap/overmap_types.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
-#include "overmap/packed_masks.h"
 #include "popup.h"
 #include "regional_settings.h"
 #include "utils/string_id.h"
@@ -44,9 +43,7 @@
 #include "map/mapbuffer.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
-#include <cstring>
 #include <map>
 #include <ostream>
 #include <ranges>
@@ -862,124 +859,6 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
             jsin.skip_value();
         }
     }
-}
-
-// throws std::exception
-void overmap::unserialize_view( std::istream &fin, const std::string &file_path )
-{
-    // Only to pass the header.
-    read_save_version( fin );
-    JsonIn jsin( fin, file_path );
-    jsin.start_object();
-    while( !jsin.end_object() ) {
-        const std::string name = jsin.get_member_name();
-        if( name == "notes" || name == "explored" || name == "visible" || name == "path" ) {
-            // exp-server reads them for overmap::read_notes. The game only writes its copy.
-            jsin.skip_value();
-        } else if( name == "extras" ) {
-            jsin.start_array();
-            for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-                jsin.start_array();
-                while( !jsin.end_array() ) {
-                    om_map_extra tmp;
-                    jsin.start_array();
-                    jsin.read( tmp.p.x() );
-                    jsin.read( tmp.p.y() );
-                    jsin.read( tmp.id );
-                    jsin.end_array();
-
-                    layer[z].extras.push_back( tmp );
-                }
-            }
-            jsin.end_array();
-        }
-    }
-}
-
-namespace
-{
-
-/// Write the tag 0 or 1 when every square has that value. Otherwise write 2 and one bit for each
-/// square, row by row from the northwest, with the first square in the lowest bit.
-auto write_mask( std::ostream &out, const bool ( &squares )[OMAPX][OMAPY] ) -> void
-{
-    static_assert( OMAPX * OMAPY % 8 == 0 );
-    // Almost every mask is empty, and the loop below is slow. It also handles every mismatch.
-    static constexpr bool empty[OMAPX][OMAPY] = {};
-    if( std::memcmp( squares, empty, sizeof( empty ) ) == 0 ) {
-        out.put( '\0' );
-        return;
-    }
-    auto bits = std::array < char, OMAPX * OMAPY / 8 > {};
-    auto count = 0;
-    for( auto y = 0; y < OMAPY; ++y ) {
-        for( auto x = 0; x < OMAPX; ++x ) {
-            if( squares[x][y] ) {
-                const auto at = y * OMAPX + x;
-                bits[at / 8] |= static_cast<char>( 1 << at % 8 );
-                ++count;
-            }
-        }
-    }
-    if( count == 0 || count == OMAPX * OMAPY ) {
-        out.put( count == 0 ? '\0' : '\1' );
-        return;
-    }
-    out.put( '\2' );
-    out.write( bits.data(), bits.size() );
-}
-
-} // namespace
-
-/// exp-server turns the masks before the header into the members of the saved document.
-void overmap::serialize_view( std::ostream &fout ) const
-{
-    packed_masks( fout ) = 1;
-    for( const auto mask : { &map_layer::visible, &map_layer::explored, &map_layer::path } ) {
-        for( const auto &level : layer ) {
-            write_mask( fout, level.*mask );
-        }
-    }
-    fout << "# version " << savegame_version << '\n';
-
-    JsonOut json( fout, false );
-    json.start_object();
-
-    json.member( "notes" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        json.start_array();
-        for( auto &i : layer[z].notes ) {
-            json.start_array();
-            json.write( i.p.x() );
-            json.write( i.p.y() );
-            json.write( i.text );
-            json.write( i.dangerous );
-            json.write( i.danger_radius );
-            json.end_array();
-            fout << '\n';
-        }
-        json.end_array();
-    }
-    json.end_array();
-
-    json.member( "extras" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        json.start_array();
-        for( auto &i : layer[z].extras ) {
-            json.start_array();
-            json.write( i.p.x() );
-            json.write( i.p.y() );
-            json.write( i.id );
-            json.end_array();
-            fout << '\n';
-        }
-        json.end_array();
-    }
-    json.end_array();
-
-    json.end_object();
 }
 
 // Compares all fields except position and monsters

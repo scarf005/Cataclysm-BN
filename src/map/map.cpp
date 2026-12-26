@@ -7702,11 +7702,12 @@ void map::shift(const point_rel_sm& sp) {
     // Run any Lua on_mapgen_postprocess hooks that were deferred from worker
     // threads (Lua is not thread-safe).  The submaps are already in the
     // mapbuffer; run_deferred_mapgen_hooks() binds them through mapgen constructors
-    // and executes each hook on the main thread.
+    // and executes each hook on the main thread. The hooks see the extras of the squares, so those
+    // are recorded first.
     {
         ZoneScopedN("shift_mapgen_hooks");
-        run_deferred_mapgen_hooks();
         run_deferred_autonotes();
+        run_deferred_mapgen_hooks();
     }
 
     // Clear vehicle list and rebuild after shift

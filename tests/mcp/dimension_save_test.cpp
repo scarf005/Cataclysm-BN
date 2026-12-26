@@ -48,6 +48,7 @@
 #include <map>
 #include <ostream>
 #include <ranges>
+#include <sqlite3.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -440,13 +441,27 @@ TEST_CASE("travel keeps what a power portal has at its other end", "[dimension][
 }
 
 /// A save that the database refuses leaves the player, the NPCs, the monsters and the vehicle
-/// where they were, and the next travel goes through.
+/// where they were, and the next travel goes through. Another program locks the database of a
+/// character who has a new discovery. The discovery must not reach the save with the failed
+/// travel, and must be in it after the good one.
 TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]") {
     clear_all_state();
     const auto two = two_dimensions();
-    REQUIRE(g->save(false));
     auto& here = get_map();
     auto& player = get_avatar();
+    auto& home = get_overmapbuffer(dimension_id());
+    const auto found = player.abs_omt_pos() + point(20, 0);
+    // The character has a document of the overmap in the save, and the discovery changes it.
+    home.set_seen(found + point_east, true);
+    REQUIRE(g->save(false));
+    const auto saved_view = [&] {
+        auto text = std::string{};
+        REQUIRE(g->get_active_world()->read_overmap_player_visibility(
+            "", project_to<coords::om>(found.xy()),
+            [&](std::istream& in) { text.assign(std::istreambuf_iterator<char>(in), {}); }));
+        return text;
+    };
+    const auto before = saved_view();
     const auto spot = player.bub_pos();
     for (auto dx = -3; dx <= 3; ++dx) {
         for (auto dy = -3; dy <= 3; ++dy) {
@@ -461,19 +476,25 @@ TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]")
     spawn_test_monster("mon_zombie", spot + point(-3, 0));
 
     // Something for the save to write for this character.
-    get_overmapbuffer(dimension_id()).set_seen(player.abs_omt_pos() + point(20, 0), true);
-    // The server must not hold that database open. It would go on writing into the removed file.
-    g->get_active_world()->release_player_db();
+    REQUIRE_FALSE(home.seen(found));
+    home.set_seen(found, true);
+    REQUIRE(home.seen(found));
 
-    // A folder where the database of the character goes: the save cannot write its view.
     const auto path =
-        std::filesystem::path(two.place.info.folder_path())
-        / (base64_encode(player.get_save_id()) + ".sqlite3");
-    std::filesystem::remove(path);
-    REQUIRE(std::filesystem::create_directory(path));
-
+        two.place.info.folder_path() + "/" + base64_encode(player.get_save_id()) + ".sqlite3";
+    REQUIRE(file_exist(path));
     auto travelled = true;
-    capture_debugmsg_during([&] { travelled = two.go(two.other); });
+    {
+        auto* other = static_cast<sqlite3*>(nullptr);
+        // Closing it ends the lock.
+        const auto close = on_out_of_scope([&] { sqlite3_close(other); });
+        REQUIRE(sqlite3_open(path.c_str(), &other) == SQLITE_OK);
+        REQUIRE(
+            sqlite3_exec(other, "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE", nullptr,
+                         nullptr, nullptr)
+            == SQLITE_OK);
+        capture_debugmsg_during([&] { travelled = two.go(two.other); });
+    }
 
     CHECK_FALSE(travelled);
     CHECK(g->get_current_dimension_id() == dimension_id());
@@ -481,9 +502,15 @@ TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]")
     CHECK(player.in_vehicle);
     CHECK(g->critter_by_id<npc>(other_npc) != nullptr);
     CHECK(g->critter_at<monster>(spot + point(-3, 0)) != nullptr);
+    CHECK(home.seen(found));
+    CHECK(saved_view() == before);
 
-    REQUIRE(std::filesystem::remove(path));
-    CHECK(two.go(two.other));
+    REQUIRE(two.go(two.other));
+    CHECK(saved_view() != before);
+    // Without what the server still holds, and with the overmap read again, only the save counts.
+    g->get_active_world()->release_player_db();
+    REQUIRE(two.go(dimension_id()));
+    CHECK(home.seen(found));
 }
 
 /// Arriving drops the overmaps of the destination. The record of the unique specials that exist

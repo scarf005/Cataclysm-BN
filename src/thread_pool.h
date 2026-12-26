@@ -56,9 +56,9 @@
  *     active_item_cache constructs cache_reference objects, which are now mutex-guarded.
  *   • mapbuffer::save() serialisation IS safe from workers: safe_reference::serialize() only
  *     writes to next_id (atomic) and to per-item records that are never shared across omts.
- *   • overmapbuffer::add_extra() and add_note() ARE safe from generation workers:
- *     after get_om_global() returns, add_extra() acquires extras_mutex_ and a note change
- *     acquires the lock of overmap_notes.
+ *   • overmapbuffer::add_note() IS safe from generation workers: a note change acquires the lock of
+ *     overmap_notes after get_om_global() returns. overmapbuffer::add_extra() is main-thread-only,
+ *     and a map job leaves its extras in its outbox.
  *   • Auto-note discovery (auto_note_settings) is main-thread-only and is deferred by map jobs.
  *   • People, missions, artifact types and the liquid of tanks are main-thread-only. A map job that
  *     reaches them stops at require_game_thread(), and the main thread makes the square.

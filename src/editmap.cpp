@@ -25,6 +25,7 @@
 #include "map/mapdata.h"
 #include "map/submap.h"
 #include "map_iterator.h"
+#include "mapgen/mapgen_async.h"
 #include "mapgen/mapgen_constructor.h"
 #include "monster.h"
 #include "npc.h"
@@ -1857,9 +1858,13 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
             }
         }
     };
+    // The extras and zones of the preview. The world gets them only when the preview is applied.
+    auto made = mapgen_outbox{};
     const auto regenerate_tmpmap = [&]( mapbuffer & buf ) {
         cleartmpmap( tmpmap );
         buf.clear();
+        made = {};
+        const auto scope = mapgen_outbox_scope( made );
         mapgen_constructor constructor( buf );
         constructor.generate( omt_pos, calendar::turn );
         const auto base_sub = project_to<coords::sm>( omt_pos );
@@ -1971,6 +1976,8 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
         } else if( gpmenu.ret == 2 ) {
             // Trigger spawns now, they are dependent on the map so only can be added at this point
             here.spawn_monsters( true );
+            queue_mapgen_outbox( std::exchange( made, {} ) );
+            publish_deferred_mapgen();
         } else if( gpmenu.ret == 3 ) {
             popup( _( "Changed oter_id from '%s' (%s) to '%s' (%s)" ),
                    orig_oters->get_name(), orig_oters.id().str(),

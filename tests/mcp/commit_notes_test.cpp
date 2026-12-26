@@ -81,8 +81,7 @@ auto reopen(const tripoint_abs_omt& at) -> void {
 } // namespace
 
 /// The server refuses a save that lacks the seen document of a changed overmap, and a save of
-/// another dimension does not write it. Everything on the loaded overmap must be in the save, also
-/// the extra, which the server does not know of.
+/// another dimension does not write it. Everything on the loaded overmap must be in the save.
 TEST_CASE(
     "a save of one dimension keeps discoveries of another", "[overmap][notes][save][commit]") {
     const auto format = any_format();
@@ -134,12 +133,15 @@ TEST_CASE("a new overmap found late in a save is saved", "[overmap][notes][save]
     CHECK(home().extra(late) == extra);
 }
 
-/// A failed commit drops the document with the rest of the save. The next save must write it again.
+/// A failed commit drops the document with the rest of the save. The next save must write it again,
+/// with the extra.
 TEST_CASE("a discovery outlives a failed commit", "[overmap][notes][save][commit]") {
     const auto format = any_format();
     CAPTURE(format);
     const auto test = two_dimensions(format);
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
     discover(first);
+    REQUIRE(home().add_extra(first, extra));
 
     here().start_save_tx();
     // The server refuses a file outside the world, and with it the save.
@@ -152,6 +154,7 @@ TEST_CASE("a discovery outlives a failed commit", "[overmap][notes][save][commit
     REQUIRE_NOTHROW(test.save_other());
     reopen(first);
     CHECK(home().seen(first));
+    CHECK(home().extra(first) == extra);
 }
 
 /// The name of the character changes while the first one has a discovery that is not saved and was

@@ -14,17 +14,17 @@
 #include "overmap.h"
 #include "overmapbuffer.h"
 #include "overmapbuffer_registry.h"
+#include "thread_pool.h"
 #include "translations.h"
 #include "utils/string_formatter.h"
 #include "world.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <expected>
 #include <map>
-#include <memory>
 #include <mutex>
-#include <ostream>
 #include <ranges>
 #include <set>
 #include <span>
@@ -43,8 +43,9 @@ auto copy_lock = std::recursive_mutex{};
 /// The dimension and the place of an overmap.
 using region_key = std::pair<std::string, point_abs_om>;
 auto key_of(const overmap& om) -> region_key { return {om.get_dimension_id().str(), om.pos()}; }
-/// The overmaps with changes that may have no document yet. Guarded by copy_lock.
-auto changed = std::set<region_key>{};
+/// The overmaps with changes that may have no document yet, and the characters who made them. A
+/// save must not make a document for a character who changed nothing. Guarded by copy_lock.
+auto changed = std::map<region_key, std::set<std::string>>{};
 /// The character that each copy was last read for. The server takes a discovery only from one who
 /// has read the overmap since the world was opened. Guarded by copy_lock.
 auto readers = std::map<region_key, std::string>{};
@@ -71,6 +72,31 @@ auto nobody() -> nlohmann::json { return {{"player", nullptr}, {"dimension", nul
 
 /// The character as the server names its documents.
 auto player() -> std::string { return base64_encode(get_avatar().get_save_id()); }
+
+/// The server took a change of this character. The caller holds copy_lock.
+auto note_changed(const region_key& where) -> void { changed[where].insert(player()); }
+
+/// Throws if an entry is not a place and the ID of an extra. Keeps the order, the repeated squares,
+/// the IDs that no loaded mod has, and the places outside the overmap that an old save can have.
+auto extras_of(const nlohmann::json& list) -> std::vector<om_map_extra> {
+    if (!list.is_array()) { throw std::runtime_error("invalid map extras"); }
+    const auto coordinate = [](const nlohmann::json& value) {
+        // A larger number would be cut to that of another square.
+        if (!value.is_number_integer() || value != nlohmann::json(value.get<int>())) {
+            throw std::runtime_error("invalid place of a map extra");
+        }
+        return value.get<int>();
+    };
+    return list | std::views::transform([&](const nlohmann::json& extra) {
+               if (!extra.is_array() || extra.size() != 3 || !extra[2].is_string()) {
+                   throw std::runtime_error("invalid map extra");
+               }
+               return om_map_extra{
+                   .id = string_id<map_extra>(extra[2].get<std::string>()),
+                   .p = point_om_omt(coordinate(extra[0]), coordinate(extra[1]))};
+           })
+         | std::ranges::to<std::vector>();
+}
 
 auto level_of(const nlohmann::json& list) -> std::vector<om_note> {
     return list | std::views::transform([](const nlohmann::json& note) {
@@ -175,7 +201,7 @@ auto send_land(overmap& om, const land_change& wanted) -> int {
             om.seen(square_at(index)) = wanted.seen;
         }
     }
-    changed.insert(key_of(om));
+    note_changed(key_of(om));
     told_refusals.erase(key_of(om));
     return count;
 }
@@ -187,16 +213,16 @@ auto is_current(const region_key& where) -> bool {
     return found != readers.end() && found->second == player();
 }
 
-/// Why an overmap takes no discoveries, or nothing if it does. A copy of another character, or one
-/// that the server has forgotten, is read again first.
-auto refusal_of(overmap& om) -> std::optional<std::string> {
-    if (om.failed_to_load()) { return not_loaded(); }
+/// Why an overmap takes no changes, or nothing if it does. A copy of another character, or one that
+/// the server has forgotten, is read again first. Call it without copy_lock.
+auto refusal_of(const copy& notes) -> std::optional<std::string> {
+    if (notes.load_failed) { return not_loaded(); }
     // The menu can draw the map of a world that is closed already.
     if (!g->get_active_world()) { return _("No world is open."); }
-    if (is_current(key_of(om))) { return std::nullopt; }
+    if (is_current({notes.dimension.str(), notes.pos})) { return std::nullopt; }
     // Without the lock, because a message about a damaged document can wait for a key.
     try {
-        om.read_notes();
+        read(notes);
     } catch (const std::exception& err) { return std::string(err.what()); }
     return std::nullopt;
 }
@@ -225,17 +251,21 @@ constexpr auto travel_path = mark_kind{.name = "path", .cached = &overmap::path}
 struct wanted_mark {
     const mark_kind& kind;
     std::optional<bool> value;
+    /// Take the other value than the one that the character of now has.
+    bool toggle = false;
 };
 
 /// The cached layer supplies map reads and searches. Only the server can authorize a change.
 auto mark(const overmap_with_local_coords& square, const wanted_mark& wanted)
     -> std::expected<mark_result, std::string> {
-    if (!square || square.om->failed_to_load() || !overmap::inbounds(square.local)) {
-        return std::unexpected(not_loaded());
+    if (!square || !overmap::inbounds(square.local)) { return std::unexpected(not_loaded()); }
+    if (auto refusal = refusal_of(square.om->notes_copy())) {
+        return std::unexpected(std::move(*refusal));
     }
-    const auto& [kind, value] = wanted;
+    const auto& kind = wanted.kind;
     const auto lock = std::lock_guard(copy_lock);
     auto& cached = (square.om->*kind.cached)(square.local);
+    const auto value = wanted.toggle ? std::optional(!cached) : wanted.value;
     if (!value || cached == *value) { return mark_result{.marked = cached}; }
     const auto pos = square.om->pos();
     const auto at = project_combine(pos, square.local);
@@ -250,7 +280,7 @@ auto mark(const overmap_with_local_coords& square, const wanted_mark& wanted)
         const auto accepted = answer.result.at(kind.name).get<bool>();
         if (accepted != *value) { throw std::runtime_error("the mark was not applied"); }
         cached = accepted;
-        changed.emplace(dimension.str(), pos);
+        note_changed(key_of(*square.om));
         return mark_result{.marked = cached, .changed = true};
     } catch (const std::exception& err) { return std::unexpected(err.what()); }
 }
@@ -278,7 +308,7 @@ auto tell(const world& in, const nlohmann::json& who) -> void {
     }
 }
 
-auto changed_regions() -> std::set<region_key> {
+auto changed_regions() -> std::map<region_key, std::set<std::string>> {
     const auto lock = std::lock_guard(copy_lock);
     return changed;
 }
@@ -295,9 +325,11 @@ auto has_seen_document(const world& in, const region_key& where) -> bool {
     return in.request("world.exists", {{"name", name}}).result.at("found").get<bool>();
 }
 
-auto write_view(world& to, const overmap& om) -> void {
-    to.write_overmap_player_visibility(
-        om.get_dimension_id().str(), om.pos(), [&](std::ostream& out) { om.serialize_view(out); });
+/// Ask the server to write the whole seen document of the character with the open save.
+auto request_document(const world& to, const region_key& where) -> void {
+    const auto& [dimension, pos] = where;
+    to.request("notes.write",
+               {{"player", player()}, {"dimension", dimension}, {"overmap", {pos.x(), pos.y()}}});
 }
 
 } // namespace
@@ -306,8 +338,8 @@ person_request::person_request(): outer(std::exchange(by_person, true)) {}
 
 person_request::~person_request() { by_person = outer; }
 
-/// Also takes the exploration marks, the path marks and the seen squares, with what is not saved
-/// yet. `live` says that this program sends its discoveries. A wrong answer changes nothing.
+/// The answer has what is not saved yet. `live` says that this program sends its discoveries, and
+/// `extras` that it sends its map extras. A wrong answer changes nothing.
 auto read(const copy& notes) -> void {
     auto lock = std::unique_lock(copy_lock);
     const auto reader = player();
@@ -319,6 +351,7 @@ auto read(const copy& notes) -> void {
          {"exploration", true},
          {"discovery", true},
          {"path", true},
+         {"extras", true},
          {"live", true}});
     const auto& levels = answer.result.at("levels");
     const auto& explored = answer.result.at("explored");
@@ -330,35 +363,47 @@ auto read(const copy& notes) -> void {
         }
         std::ranges::for_each(*layers, check_squares);
     }
+    const auto& extra_levels = answer.result.at("extras");
+    if (!extra_levels.is_array() || extra_levels.size() != notes.layers.size()) {
+        throw std::runtime_error("invalid levels of map extras");
+    }
     auto texts = std::vector<std::vector<om_note>>{};
+    auto extras = std::vector<std::vector<om_map_extra>>{};
     for (auto i = size_t{0}; i < notes.layers.size(); ++i) {
         texts.push_back(level_of(levels.at(i)));
+        extras.push_back(extras_of(extra_levels.at(i)));
     }
     for (auto i = size_t{0}; i < notes.layers.size(); ++i) {
         notes.layers[i].notes = std::move(texts[i]);
+        notes.layers[i].extras = std::move(extras[i]);
         read_squares(notes.layers[i].explored, explored.at(i));
         read_squares(notes.layers[i].visible, visible.at(i));
         read_squares(notes.layers[i].path, path.at(i));
     }
     readers.insert_or_assign({notes.dimension.str(), notes.pos}, reader);
-    // The server gave up damaged squares and kept the rest: the land is lost too, or the world has
-    // loose files. The save keeps a copy of the original. In any other world the server refuses the
-    // request, and the overmap never replaces the document.
+    // The server gave up the damaged part, or the whole document, until a save repairs it: the land
+    // is lost too, or the world has loose files. The save keeps a copy of the original. In any
+    // other world the server refuses the request, and the overmap never replaces the document.
+    const auto lost_warning = answer.result.value("lost_warning", std::string{});
     const auto warning = answer.result.value("discovery_warning", std::string{});
     const auto path_warning = answer.result.value("path_warning", std::string{});
+    const auto extra_warning = answer.result.value("extra_warning", std::string{});
     // The message can wait for a key, and other threads need the lock.
     lock.unlock();
-    if (!warning.empty()) {
-        debugmsg("what was seen of overmap %s is lost: %s", notes.pos.to_string(), warning);
+    for (const auto& lost : {lost_warning, warning}) {
+        if (lost.empty()) { continue; }
+        debugmsg("what was seen of overmap %s is lost: %s", notes.pos.to_string(), lost);
     }
     if (!path_warning.empty()) {
         debugmsg("the path marks of overmap %s are lost: %s", notes.pos.to_string(), path_warning);
     }
+    if (!extra_warning.empty()) {
+        debugmsg("the map extras of overmap %s are lost: %s", notes.pos.to_string(), extra_warning);
+    }
 }
 
 auto toggle_explored(const overmap_with_local_coords& square) -> void {
-    const auto result =
-        mark(square, {.kind = exploration, .value = !square.om->is_explored(square.local)});
+    const auto result = mark(square, {.kind = exploration, .value = {}, .toggle = true});
     if (!result) {
         calculation::tell_player(
             string_format(_("The exploration mark was not changed: %s"), result.error()));
@@ -366,8 +411,7 @@ auto toggle_explored(const overmap_with_local_coords& square) -> void {
 }
 
 auto toggle_path(const overmap_with_local_coords& square) -> void {
-    const auto result =
-        mark(square, {.kind = travel_path, .value = !square.om->is_path(square.local)});
+    const auto result = mark(square, {.kind = travel_path, .value = {}, .toggle = true});
     if (!result) {
         calculation::tell_player(
             string_format(_("The path mark was not changed: %s"), result.error()));
@@ -384,10 +428,8 @@ auto mark_path(const mark_request& request) -> std::expected<mark_result, std::s
 
 auto change(const copy& notes, const change_request& wanted) -> void {
     const auto at = project_combine(notes.pos, wanted.at);
-    auto refusal = std::string{};
-    if (notes.load_failed) {
-        refusal = not_loaded();
-    } else {
+    auto refusal = refusal_of(notes).value_or("");
+    if (refusal.empty()) {
         const auto lock = std::lock_guard(copy_lock);
         try {
             const auto answer = g->get_active_world()->request(
@@ -398,7 +440,7 @@ auto change(const copy& notes, const change_request& wanted) -> void {
                  {"change", wanted.change}});
             // The server refuses a level outside the world, so this one exists.
             notes.layers[at.z() + OVERMAP_DEPTH].notes = level_of(answer.result.at("notes"));
-            changed.emplace(notes.dimension.str(), notes.pos);
+            note_changed({notes.dimension.str(), notes.pos});
         } catch (const std::exception& err) { refusal = err.what(); }
     }
     if (refusal.empty()) { return; }
@@ -411,38 +453,94 @@ auto change(const copy& notes, const change_request& wanted) -> void {
     }
 }
 
+auto place_extra(const copy& notes, const extra_request& wanted) -> bool {
+    assert(!is_pool_worker_thread());
+    const auto ask = [&]() -> std::optional<std::string> {
+        const auto at = project_combine(notes.pos, wanted.at);
+        const auto id = wanted.id.is_null() ? nlohmann::json{} : nlohmann::json(wanted.id.str());
+        const auto lock = std::lock_guard(copy_lock);
+        const auto& cached = notes.layers[wanted.at.z() + OVERMAP_DEPTH].extras;
+        if (wanted.id.is_null()
+            && !std::ranges::contains(cached, wanted.at.xy(), &om_map_extra::p)) {
+            return std::nullopt;
+        }
+        try {
+            const auto answer = g->get_active_world()->request(
+                "notes.extra",
+                {{"player", player()},
+                 {"dimension", notes.dimension.str()},
+                 {"at", {at.x(), at.y(), at.z()}},
+                 {"id", id}});
+            auto extras = extras_of(answer.result.at("extras"));
+            const auto placed = std::ranges::find(extras, wanted.at.xy(), &om_map_extra::p);
+            // An old save can repeat a square, so a removal can leave another extra on it.
+            if (!wanted.id.is_null() && (placed == extras.end() || placed->id != wanted.id)) {
+                throw std::runtime_error("the map extra was not applied");
+            }
+            // The server refuses a level outside the world, so this one exists.
+            notes.layers[at.z() + OVERMAP_DEPTH].extras = std::move(extras);
+            note_changed({notes.dimension.str(), notes.pos});
+            return std::nullopt;
+        } catch (const std::exception& err) { return std::string(err.what()); }
+    };
+    // An old save can have an extra outside its overmap, but nothing may put one there.
+    auto refusal =
+        overmap::inbounds(wanted.at)
+            ? refusal_of(notes)
+            : std::optional<std::string>(_("That square is outside the world."));
+    if (!refusal) { refusal = ask(); }
+    if (!refusal) { return true; }
+    if (by_person) {
+        calculation::tell_player(string_format(_("The map extra was not changed: %s"), *refusal));
+    } else {
+        DebugLog(DL::Warn, DC::Main) << "A map extra was not changed: " << *refusal;
+    }
+    return false;
+}
+
 auto write_unsaved() -> void {
     const auto& world = *g->get_active_world();
-    for (const auto& where : changed_regions()) {
+    for (const auto& [where, players] : changed_regions()) {
         const auto& [name, pos] = where;
         if (!world.overmap_exists(name, pos)) {
             get_overmapbuffer(dimension_id(name)).get(pos);
-        } else if (has_seen_document(world, where)) {
+        } else if (players.contains(player()) && has_seen_document(world, where)) {
             const auto lock = std::lock_guard(copy_lock);
-            changed.erase(where);
+            const auto found = changed.find(where);
+            if (found == changed.end()) { continue; }
+            found->second.erase(player());
+            if (found->second.empty()) { changed.erase(found); }
         }
     }
 }
 
-auto complete_save(world& saving) -> void {
-    for (const auto& where : changed_regions()) {
-        if (has_seen_document(saving, where)) { continue; }
-        const auto& [name, pos] = where;
-        const auto dimension = dimension_id(name);
-        const auto loaded = get_overmapbuffer(dimension).loaded_overmaps();
-        const auto found = std::ranges::find_if(loaded, [&](const overmap* om) {
-            return om->pos() == pos && !om->failed_to_load();
-        });
-        if (found == loaded.end()) {
-            // A new document needs no terrain, so a saved overmap is not loaded for it. A damaged
-            // one cannot be loaded at all. Too large for the stack.
-            const auto unseen = std::make_unique<overmap>(pos, dimension);
-            unseen->read_notes();
-            write_view(saving, *unseen);
-        } else if (is_current(where)) {
-            write_view(saving, **found);
+auto save_seen(const dimension_id& dimension, const point_abs_om& pos) -> void {
+    const auto where = region_key{dimension.str(), pos};
+    if (is_current(where)) { request_document(*g->get_active_world(), where); }
+}
+
+auto complete_save(const world& saving) -> void {
+    for (const auto& [where, players] : changed_regions()) {
+        // The server has the changes of another character, and refuses the save if they need more.
+        if (players.contains(player()) && !has_seen_document(saving, where)) {
+            request_document(saving, where);
         }
-        // Else the copy is of another character, who must not appear in the document of this one.
+    }
+}
+
+auto rename_character(const std::string& from, const std::string& to) -> void {
+    if (from == to) { return; }
+    const auto lock = std::lock_guard(copy_lock);
+    for (auto& [where, players] : changed) {
+        // Whoever had the new name before is gone.
+        players.erase(to);
+        if (players.erase(from) != 0) { players.insert(to); }
+    }
+    std::erase_if(changed, [](const auto& one) { return one.second.empty(); });
+    // The server moves what the character has read to the new name too.
+    std::erase_if(readers, [&](const auto& one) { return one.second == to; });
+    for (auto& [where, reader] : readers) {
+        if (reader == from) { reader = to; }
     }
 }
 
@@ -458,8 +556,8 @@ auto forget_changed(const std::optional<dimension_id>& dimension) -> void {
     const auto is_gone = [&](const region_key& one) {
         return !dimension || one.first == dimension->str();
     };
-    std::erase_if(changed, is_gone);
     std::erase_if(told_refusals, is_gone);
+    std::erase_if(changed, [&](const auto& one) { return is_gone(one.first); });
     std::erase_if(readers, [&](const auto& one) { return is_gone(one.first); });
     // The world was opened again, and the server has not heard who plays in it.
     if (!dimension) { told = {}; }
@@ -471,9 +569,10 @@ auto apply(const client_change& wanted) -> std::optional<std::string> {
         return _("That square is in another dimension.");
     }
     auto& buffer = ACTIVE_OVERMAP_BUFFER;
-    // Its notes were not read, so it would seem to have none.
-    const auto* const om = buffer.get_existing(project_to<coords::om>(at.xy()));
-    if (om && om->failed_to_load()) { return not_loaded(); }
+    // Without its notes, or with those of another character, the check below would be wrong.
+    if (auto* const om = buffer.get_existing(project_to<coords::om>(at.xy()))) {
+        if (auto closed = refusal_of(om->notes_copy())) { return closed; }
+    }
     const auto set = change.is_object() && change.contains("set");
     // The overmap screen offers the others only on a note, and the buffer ignores them without one.
     if (!set && !buffer.has_note(at)) { return _("There is no note on this square."); }
@@ -628,7 +727,7 @@ auto discovery::commit() -> discovered {
         if (!land.squares.empty()) {
             // Looked up again: no overmap has to stay in memory for this.
             auto& om = overmaps.get(pos);
-            if (const auto closed = refusal_of(om)) {
+            if (const auto closed = refusal_of(om.notes_copy())) {
                 reason = closed;
             } else {
                 try {
@@ -649,7 +748,7 @@ auto discovery::commit() -> discovered {
 
 auto discovery::region_of(overmap& om) -> region& {
     const auto [found, is_new] = regions.try_emplace(om.pos());
-    if (is_new) { found->second.closed = refusal_of(om); }
+    if (is_new) { found->second.closed = refusal_of(om.notes_copy()); }
     return found->second;
 }
 

@@ -69,7 +69,7 @@ auto get_all_function_names() -> std::vector<std::string>;
 auto apply_function(const string_id<map_extra>& id, mapgen_constructor& m) -> void;
 
 /// Record on the overmap that the extra is at this square, and leave a note if the player wants
-/// one.
+/// one. A map job leaves both for the main thread. The square must be on the map already.
 auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> void;
 
 void debug_spawn_test();

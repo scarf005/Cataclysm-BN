@@ -8,6 +8,7 @@
 #include "math/point.h"
 #include "type_id.h"
 #include "units_angle.h"
+#include "utils/string_id.h"
 
 #include <climits>
 #include <functional>
@@ -23,6 +24,7 @@ class character_id;
 class computer;
 class field_entry;
 class item;
+class map_extra;
 class map_stack;
 class mapbuffer;
 class mapgen_function_lua;
@@ -162,6 +164,10 @@ public:
     auto bash_items(const point_omt_ms& p) -> void;
     auto destroy(const point_omt_ms& p) -> void;
 
+    /// Record that this square has a map extra. While generate() makes the square, the extra waits
+    /// until the square is on the map.
+    auto place_extra(const string_id<map_extra>& id) -> void;
+
     /// The submaps that generate() made and has not put on the map, for whoever may destroy them.
     [[nodiscard]] auto release_new_submaps() -> std::vector<std::unique_ptr<submap>>;
 
@@ -181,6 +187,8 @@ private:
     mapbuffer& buffer_;
     tripoint_abs_omt abs_offset_ = tripoint_abs_omt::zero();
     std::vector<std::unique_ptr<submap>> owned_submaps_;
+    /// The extras of the square that generate() makes. Empty at any other time.
+    std::optional<std::vector<string_id<map_extra>>> waiting_extras_;
 };
 
 auto points_in_range(const mapgen_constructor& m) -> point_range<point_omt_ms>;

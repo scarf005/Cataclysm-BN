@@ -846,7 +846,9 @@ TEST_CASE("a sign stops a worker only if a saved overmap is not loaded", "[mapge
     dim.overmaps().get(neighbor);
     // Every mapgen of this terrain places a sign.
     set_terrain(dim.overmaps(), pos, "s_teashop");
+    g->get_active_world()->start_save_tx();
     dim.overmaps().save(dim.id);
+    g->get_active_world()->commit_save_tx();
     unload_overmapbuffer_dimension(dim.id);
     prepare_worker_reads(dim.overmaps(), pos);
     CHECK(dim.overmaps().is_unloaded_save(neighbor));

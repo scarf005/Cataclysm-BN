@@ -10,9 +10,13 @@
 #include "game/map_constants.h"
 #include "init.h"
 #include "map/mapbuffer.h"
+#include "map/submap.h"
 #include "map/submap_load_manager.h"
 #include "mapgen/mapgen_async.h"
+#include "overmap/overmapbuffer.h"
+#include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
+#include "type_id.h"
 
 #include <algorithm>
 #include <exception>
@@ -68,6 +72,8 @@ public:
 
     const dimension_id dim = MAPBUFFER.get_dimension_id();
     std::vector<tripoint_abs_omt> squares;
+    /// Whether one of the squares had an extra when a hook last ran.
+    mutable bool hook_saw_extra = false;
 
 private:
     static constexpr auto zone_prefix = "border job ";
@@ -91,6 +97,9 @@ two_border_squares::two_border_squares() {
     hooks[1] = [this](const sol::table& params) {
         const auto at = to_turns<int>(params.get<time_point>("when") - calendar::turn_zero);
         hook_calls_.push_back("hook " + std::to_string(at));
+        hook_saw_extra = std::ranges::any_of(squares, [this](const auto& square) {
+            return get_overmapbuffer(dim).has_extra(square);
+        });
     };
     hooks_["on_mapgen_postprocess"] = hooks;
     refresh_mapgen_postprocess_hook_presence(state_);
@@ -190,6 +199,71 @@ TEST_CASE("a map job keeps its hooks until the loader takes it", "[map][lazy_bor
     loader.drain_lazy_loads();
 
     CHECK(border.applied().size() > before.size());
+}
+
+/// exp-server must hear of an extra only when its square is taken. One job leaves an extra, and
+/// another leaves one and then gives its square up. Nothing may show before the loader takes the
+/// jobs, and then only the first extra. The Lua hook of the square must find it there, as it does
+/// for a square made on the game thread.
+TEST_CASE("the extra of a map job waits until the loader takes it", "[map][lazy_border][extras]") {
+    const auto border = two_border_squares();
+    auto& overmaps = get_overmapbuffer(border.dim);
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    const auto clear_extras = [&] {
+        for (const auto& square : border.squares) { overmaps.delete_extra(square); }
+    };
+    clear_extras();
+    const auto cleanup = on_out_of_scope(clear_extras);
+    auto loader = submap_load_manager{};
+    auto& jobs = border_jobs(loader);
+    for (const auto at : {size_t{0}, size_t{1}}) {
+        const auto work = [&]<typename Result>() {
+            auto result = border.run_job<Result>(at);
+            const auto scope = mapgen_outbox_scope(result.outbox);
+            push_deferred_autonote(
+                {.dim = border.dim, .omt_pos = border.squares[at], .extra_id = extra.str()});
+            if (at == 1) {
+                give_up_mapgen_job({});
+                result.generation = {};
+            }
+            return result;
+        };
+        jobs.emplace(std::pair(border.dim, border.squares[at]), ended_job(jobs, work));
+    }
+    run_deferred_autonotes();
+    CHECK_FALSE(overmaps.has_extra(border.squares[0]));
+
+    loader.drain_lazy_loads();
+
+    CHECK(overmaps.extra(border.squares[0]) == extra);
+    CHECK_FALSE(overmaps.has_extra(border.squares[1]));
+    CHECK(border.applied() == std::vector<std::string>{"hook 0", "border job 0"});
+    CHECK(border.hook_saw_extra);
+}
+
+/// Extras can wait with no square to load. A save and a change of the character load the waiting
+/// squares first, and must take these too. One for a dimension that was left must not make its
+/// overmaps again.
+TEST_CASE("queued extras do not outlive the queued squares", "[map][lazy_border][extras]") {
+    const auto border = two_border_squares();
+    auto& overmaps = get_overmapbuffer(border.dim);
+    const auto& square = border.squares[0];
+    const auto left = dimension_id("left_with_an_extra");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    overmaps.delete_extra(square);
+    const auto cleanup = on_out_of_scope([&] { overmaps.delete_extra(square); });
+    REQUIRE_FALSE(has_any_overmapbuffer(left));
+    push_deferred_autonote({.dim = border.dim, .omt_pos = square, .extra_id = extra.str()});
+    push_deferred_autonote({.dim = left, .omt_pos = square, .extra_id = extra.str()});
+
+    submap_load_manager{}.drain_lazy_loads();
+
+    CHECK(overmaps.extra(square) == extra);
+    CHECK_FALSE(has_any_overmapbuffer(left));
+    // Nothing is left for a later save.
+    overmaps.delete_extra(square);
+    run_deferred_autonotes();
+    CHECK_FALSE(overmaps.has_extra(square));
 }
 
 /// The player came to a square whose job had failed. The error was told, but the job stayed in the

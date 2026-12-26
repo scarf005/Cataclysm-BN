@@ -16,7 +16,6 @@
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/submap.h"
-#include "map_extras.h"
 #include "mapgen_arguments.h"
 #include "mapgen_constructor.h"
 #include "mod_manager.h"
@@ -227,7 +226,7 @@ auto apply(mapgen_constructor& m, const nlohmann::json& effect, const apply_cont
             m.add_item_or_charges(p, item::spawn(type, calendar::start_of_cataclysm, charges));
         }
     } else if (kind == "extra") {
-        MapExtras::note_extra(m, string_id<map_extra>(effect.at("id").get<std::string>()));
+        m.place_extra(string_id<map_extra>(effect.at("id").get<std::string>()));
     } else if (kind == "note") {
         debugmsg("%s at %s", effect.at("text").get<std::string>(), m.get_abs_omt().to_string());
     } else {

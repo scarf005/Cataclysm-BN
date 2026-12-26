@@ -2,20 +2,23 @@
 
 #include "coordinates.h"
 #include "type_id.h"
+#include "utils/string_id.h"
 
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <span>
 #include <string>
 
+class map_extra;
 struct map_layer;
 class world;
 
-/// exp-server owns the notes of the open world. An overmap keeps a copy of them for display and
+/// exp-server owns what a character has seen of the open world: the notes, the marks, the land and
+/// the map extras. It also writes the seen documents. An overmap keeps a copy for display and
 /// questions, and changes it only with what an answer says.
 namespace overmap_notes {
 
-/// The notes that one overmap keeps.
+/// What one overmap keeps.
 struct copy {
     const dimension_id& dimension;
     point_abs_om pos;
@@ -31,7 +34,7 @@ struct change_request {
     nlohmann::json change;
 };
 
-/// Take the notes of all levels from the server. Throws if it cannot read them.
+/// Take all of it for all levels from the server. Throws if it cannot read them.
 auto read(const copy& notes) -> void;
 
 /// Hold one around a change that a person asked for, so a refused one is shown to them. The game
@@ -51,16 +54,34 @@ private:
 /// if a person_request is held. Any thread may call it.
 auto change(const copy& notes, const change_request& wanted) -> void;
 
+struct extra_request {
+    tripoint_om_omt at;
+    /// Null takes the extra away.
+    string_id<map_extra> id;
+};
+
+/// Ask the server to put a map extra on a square, or to take it away. A refused request leaves the
+/// copy as it was. Returns whether the server accepted it. Game thread only: a map job leaves its
+/// extras for the thread that takes the map.
+auto place_extra(const copy& notes, const extra_request& wanted) -> bool;
+
 /// Make the changed overmaps that the world has not got, at the start of a save of all overmaps. A
 /// saved one that is not loaded stays so.
 auto write_unsaved() -> void;
 
-/// Write the seen documents that changed overmaps need and this save lacks, right before its
-/// commit. Only the game can make one, and the server refuses a save without it. A save of a part
-/// of the world lacks them, and drawing the map during a save can show new land. The overmaps still
-/// count as changed: the commit can fail, and the terrain can wait for the next save of all
-/// overmaps.
-auto complete_save(world& saving) -> void;
+/// Ask the server to write the whole seen document of this character for one overmap with the open
+/// save. The server has every field once this character has read them. Does nothing for an overmap
+/// that was never read, or last for another character.
+auto save_seen(const dimension_id& dimension, const point_abs_om& pos) -> void;
+
+/// Ask for the seen documents that the changes of this character need and this save lacks, right
+/// before its commit. The server refuses a save without them. A save of a part of the world lacks
+/// them, and drawing the map during a save can show new land. The overmaps still count as changed:
+/// the commit can fail, and the terrain can wait for the next save of all overmaps.
+auto complete_save(const world& saving) -> void;
+
+/// The documents of a character have a new name. Both names are as in a request.
+auto rename_character(const std::string& from, const std::string& to) -> void;
 
 /// A new game drops the overmaps of a failed start. Make the server forget the notes of this
 /// character in `dimension` that are not saved.

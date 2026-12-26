@@ -290,21 +290,14 @@ void overmapbuffer::mark_note_dangerous(const tripoint_abs_omt& p, int radius, b
     }
 }
 
-void overmapbuffer::add_extra(const tripoint_abs_omt& p, const string_id<map_extra>& id) {
-    // get_om_global acquires+releases mutex internally; acquire extras_mutex_ afterwards
-    // so generation workers can add extras concurrently without deadlocking on mutex.
-    overmap_with_local_coords om_loc = get_om_global(p);
-    auto lk = std::lock_guard(extras_mutex_);
-    om_loc.om->add_extra(om_loc.local, id);
+auto overmapbuffer::add_extra(const tripoint_abs_omt& p, const string_id<map_extra>& id) -> bool {
+    const auto om_loc = get_om_global(p);
+    return om_loc.om->add_extra(om_loc.local, id);
 }
 
 void overmapbuffer::delete_extra(const tripoint_abs_omt& p) {
-    // Consolidate the has_extra check and the delete under a single extras_mutex_ acquisition
-    // to avoid a TOCTOU window between the check and the erase.
     const overmap_with_local_coords om_loc = get_existing_om_global(p);
-    if (!om_loc) { return; }
-    auto lk = std::lock_guard(extras_mutex_);
-    if (om_loc.om->has_extra(om_loc.local)) { om_loc.om->delete_extra(om_loc.local); }
+    if (om_loc) { om_loc.om->delete_extra(om_loc.local); }
 }
 
 auto overmapbuffer::get_existing(const point_abs_om& p) -> overmap* {
@@ -409,16 +402,14 @@ auto overmapbuffer::note(const tripoint_abs_omt& p) -> const std::string& {
 
 auto overmapbuffer::has_extra(const tripoint_abs_omt& p) -> bool {
     if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
-        auto lk = std::lock_guard(extras_mutex_);
         return om_loc.om->has_extra(om_loc.local);
     }
     return false;
 }
 
 auto overmapbuffer::extra(const tripoint_abs_omt& p) -> string_id<map_extra> {
-    // A copy, because a worker can add an extra once the lock is gone.
+    // A copy, because the next change replaces the whole level.
     if (const overmap_with_local_coords om_loc = get_existing_om_global(p)) {
-        auto lk = std::lock_guard(extras_mutex_);
         return om_loc.om->extra(om_loc.local);
     }
     return {};
@@ -1716,7 +1707,6 @@ auto overmapbuffer::get_notes(int z, const std::string* pattern) -> overmapbuffe
 auto overmapbuffer::get_extras(int z, const std::string* pattern)
     -> overmapbuffer::t_extras_vector {
     overmapbuffer::t_extras_vector result;
-    auto lk = std::lock_guard(extras_mutex_);
     for (auto& it : overmaps) {
         const overmap& om = *it.second;
         for (int i = 0; i < OMAPX; i++) {

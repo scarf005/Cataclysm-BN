@@ -42,6 +42,9 @@ class map_extra;
 class monster;
 class npc;
 struct regional_settings;
+namespace overmap_notes {
+struct copy;
+} // namespace overmap_notes
 template <typename E> struct enum_traits;
 
 struct city {
@@ -234,8 +237,10 @@ public:
      **/
     auto populate(const dimension_id& dim_id) -> void;
 
-    /// Take the notes of the server, without the terrain.
+    /// Take what the character saw from the server, without the terrain.
     auto read_notes() -> void;
+    /// What the requests to the server read and change.
+    auto notes_copy() -> overmap_notes::copy;
 
     auto pos() const -> const point_abs_om& { return loc; }
 
@@ -289,7 +294,8 @@ public:
 
     auto has_extra(const tripoint_om_omt& p) const -> bool;
     auto extra(const tripoint_om_omt& p) const -> const string_id<map_extra>&;
-    void add_extra(const tripoint_om_omt& p, const string_id<map_extra>& id);
+    /// Returns whether the server accepted it. A null `id` takes the extra away. Game thread only.
+    auto add_extra(const tripoint_om_omt& p, const string_id<map_extra>& id) -> bool;
     void delete_extra(const tripoint_om_omt& p);
 
     /**
@@ -425,14 +431,10 @@ public:
 
     // parse data in an opened overmap file
     void unserialize(std::istream& fin, const std::string& file_path);
-    // Parse per-player overmap view data.
-    void unserialize_view(std::istream& fin, const std::string& file_path);
     // Save data in an opened overmap file
     void serialize(std::ostream& fout) const;
     // Write the part of the save that exp-server needs to place something later
     void serialize_land(JsonOut& json) const;
-    // Save per-player overmap view data.
-    void serialize_view(std::ostream& fout) const;
 
 private:
     /// Let exp-server make the overmap.

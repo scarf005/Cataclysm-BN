@@ -238,7 +238,8 @@ public:
     void mark_note_dangerous(const tripoint_abs_omt& p, int radius, bool is_dangerous);
     auto has_extra(const tripoint_abs_omt& p) -> bool;
     auto extra(const tripoint_abs_omt& p) -> string_id<map_extra>;
-    void add_extra(const tripoint_abs_omt& p, const string_id<map_extra>& id);
+    /// Returns whether the server accepted it. Game thread only.
+    auto add_extra(const tripoint_abs_omt& p, const string_id<map_extra>& id) -> bool;
     void delete_extra(const tripoint_abs_omt& p);
     auto is_explored(const tripoint_abs_omt& p) -> bool;
     void toggle_explored(const tripoint_abs_omt& p);
@@ -551,17 +552,6 @@ private:
      * insert_npc() concurrently without blocking overmapbuffer reads.
      */
     mutable std::mutex npc_mutex_;
-    /**
-     * Protects overmap layer[z].extras writes across every
-     * overmap in this buffer.  Must be acquired AFTER any @ref mutex operation
-     * completes (same ordering rule as npc_mutex_) — in practice both
-     * get_om_global() and get_existing_om_global() acquire+release @ref mutex
-     * internally, so extras_mutex_ is acquired only after those return.
-     *
-     * Separate from @ref mutex so that generation workers can call add_extra()
-     * concurrently without blocking unrelated overmapbuffer reads.
-     */
-    mutable std::mutex extras_mutex_;
     /**
      * Protects the mapgen arguments of overmap specials, overmap::mapgen_arg_storage. Must be
      * acquired AFTER any @ref mutex operation completes — in practice get_om_global()

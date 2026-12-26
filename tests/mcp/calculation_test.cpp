@@ -188,6 +188,7 @@ private:
                     ? line_of(request,
                               {{"result",
                                 {{"levels", no_notes},
+                                 {"extras", no_notes},
                                  {"explored", no_marks},
                                  {"visible", no_marks},
                                  {"path", no_marks}}}})
@@ -608,6 +609,121 @@ TEST_CASE("a path mark needs an answer that confirms it", "[calculation][overmap
     const auto& params = asked.front().at("params");
     CHECK(params.at("path") == !before);
     CHECK(params.at("at") == json::array({at.x(), at.y(), at.z()}));
+}
+
+/// The answer replaces the extras of a whole level, so the copy may change only when all of it is
+/// right. Answers a new extra with no level, with levels that lack the extra or have another one or
+/// a broken entry, and with a refusal. The extra of the copy must stay, and a later try with the
+/// real server must work.
+TEST_CASE("a map extra needs an answer that confirms it", "[calculation][overmap][notes][extras]") {
+    clear_all_state();
+    const auto dim = dimension_id("extra_" + get_pid_string());
+    const auto cleanup = on_out_of_scope([&] {
+        unload_overmapbuffer_dimension(dim);
+        g->get_active_world()->delete_dimension_data(dim.str());
+    });
+    auto& buffer = get_overmapbuffer(dim);
+    constexpr auto kept = tripoint_abs_omt(5, 6, 0);
+    constexpr auto at = tripoint_abs_omt(3, 4, 0);
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    REQUIRE(buffer.add_extra(kept, extra));
+    const auto wrong_levels = std::vector<json>{
+        json::array(),
+        json::parse(R"([[3,4,"mx_other"],[3,4,"mx_test_path_cost"]])"),
+        json::parse(R"([[4,3,"mx_test_path_cost"]])"),
+        json::parse(R"([[3,4,"mx_test_path_cost"],[5,6]])"),
+        json::parse(R"([[3,4,"mx_test_path_cost"],[5.5,6,"mx_other"]])"),
+        json::parse(R"([[3,4,"mx_test_path_cost"],[4294967301,6,"mx_other"]])"),
+        json::parse(R"([[3,4,"mx_test_path_cost"],[5,6,null]])"),
+        json("none")};
+    auto answers = std::vector<
+        json>{json{{"result", json::object()}},
+              json{{"error", {{"code", -32603}, {"message", "refused"}}}}};
+    for (const auto& level : wrong_levels) {
+        auto result = json::object();
+        result["extras"] = level;
+        answers.push_back(json{{"result", result}});
+    }
+    open_world();
+    for (const auto& answer : answers) {
+        CAPTURE(answer.dump());
+        auto asked = std::vector<json>{};
+        {
+            const auto server = scripted_server([&](const json& request) {
+                if (is_for_world(request)) { return line_of(request, no_overmap); }
+                asked.push_back(request);
+                return line_of(request, answer);
+            });
+            CHECK_FALSE(buffer.add_extra(at, extra));
+        }
+        CHECK_FALSE(buffer.has_extra(at));
+        CHECK(buffer.extra(kept) == extra);
+        REQUIRE(asked.size() == 1);
+        CHECK(asked.front().at("method") == "notes.extra");
+        auto params = asked.front().at("params");
+        params.erase("world");
+        auto wanted =
+            json{{"player", base64_encode(get_avatar().get_save_id())}, {"dimension", dim.str()}};
+        wanted["at"] = json::array({3, 4, 0});
+        wanted["id"] = "mx_test_path_cost";
+        CHECK(params == wanted);
+    }
+
+    REQUIRE(buffer.add_extra(at, extra));
+    CHECK(buffer.extra(at) == extra);
+    CHECK(buffer.extra(kept) == extra);
+}
+
+/// The player must not hear of an extra on a square that was given up. Makes a square with an
+/// extra. In one case its ground is missing, so the square cannot go on the map, and then the
+/// server must not be asked. In the other it is asked once, after the square is there.
+TEST_CASE("a map extra waits until its square is on the map", "[calculation][mapgen][extras]") {
+    clear_all_state();
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto is_kept = GENERATE(false, true);
+    CAPTURE(is_kept);
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
+    const auto old_terrain = overmaps.ter(omt);
+    const auto had_extra = overmaps.has_extra(omt);
+    open_world();
+    auto asked = 0;
+    {
+        const auto server = scripted_server([&](const json& request) {
+            if (is_for_world(request)) { return line_of(request, no_overmap); }
+            if (request.at("method") == "notes.extra") {
+                ++asked;
+                return line_of(request, {{"error", {{"code", -32603}, {"message", "refused"}}}});
+            }
+            auto submaps = json::array();
+            for (auto i = 0; i < 4; ++i) {
+                const auto* const ground = is_kept || i != 3 ? "t_grass" : "t_null";
+                auto save = json::object();
+                save["terrain"] = json::array({json::array({ground, SEEX * SEEY})});
+                save["furniture"] = json::array();
+                submaps.push_back(save);
+            }
+            auto effect = json{{"effect", "extra"}, {"id", "mx_test_path_cost"}};
+            effect["at"] = json::array({0, 0});
+            auto made = json{{"submaps", submaps}, {"args", nullptr}};
+            made["effects"] = json::array({effect});
+            auto result = json::object();
+            result["squares"] = json::array({made});
+            return line_of(request, {{"result", result}});
+        });
+        mapgen_server::use(no_findings);
+        const auto cleanup = on_out_of_scope([&] {
+            buffer.unload_omt(omt, false);
+            overmaps.ter_set(omt, old_terrain);
+        });
+        overmaps.ter_set(omt, oter_id("test_random_map"));
+        CHECK(buffer.generate_omt(omt, {}).is_generated() == is_kept);
+    }
+    CHECK(asked == (is_kept ? 1 : 0));
+    // The server refused it, so nothing looks placed either way.
+    CHECK(overmaps.has_extra(omt) == had_extra);
 }
 
 /// Land may show only when exp-server says that it recorded all of it. Answers a discovery with

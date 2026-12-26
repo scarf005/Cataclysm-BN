@@ -19,7 +19,6 @@
 #include "overmap/overmap_notes.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
-#include "overmap/packed_masks.h"
 #include "player_helpers.h"
 #include "state_helpers.h"
 #include "thread_pool.h"
@@ -33,7 +32,6 @@
 #include <functional>
 #include <future>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -140,6 +138,20 @@ auto save_game(bool travelling, const dimension_id& pocket) -> bool {
 }
 
 constexpr auto beside = tripoint_abs_omt(OMAPX + 10, 20, 0);
+
+/// What the character saw of the overmap of `first`, as the save has it.
+auto saved_view(const own_dimension& dim) -> std::string {
+    auto text = std::string{};
+    REQUIRE(g->get_active_world()->read_overmap_player_visibility(
+        dim.id.str(), project_to<coords::om>(first.xy()),
+        [&](std::istream& in) { text.assign(std::istreambuf_iterator<char>(in), {}); }));
+    return text;
+}
+
+/// The members of a saved document, without the version in its first line.
+auto members_of(const std::string& document) -> nlohmann::ordered_json {
+    return nlohmann::ordered_json::parse(document.substr(document.find('\n')));
+}
 
 } // namespace
 
@@ -400,13 +412,13 @@ TEST_CASE("the save does not read a seen document to find it", "[overmap][notes]
     CHECK(capture_debugmsg_during([] { overmap_notes::write_unsaved(); }) == "");
 }
 
-/// The server cannot read these notes, seen squares or path marks. Their overmap is then never
-/// saved, or the server would refuse the whole save, and a blank map would replace what the player
-/// saw.
+/// The server cannot read these notes, seen squares, path marks or map extras. Their overmap is
+/// then never saved, or the server would refuse the whole save, and a blank map would replace what
+/// the player saw.
 TEST_CASE("unreadable notes do not block the save", "[overmap][notes][save]") {
     const auto member =
         GENERATE(as<std::string>(), R"("notes":[5])", R"("visible":[[[true,32400]]])",
-                 R"("path":[[[true,32400]]])");
+                 R"("path":[[[true,32400]]])", R"("extras":[5])");
     CAPTURE(member);
     clear_all_state();
     const auto source = own_dimension("readable");
@@ -729,7 +741,7 @@ TEST_CASE("exploration marks and notes survive a region reload", "[overmap][note
     CHECK(dim.buffer().note(first) == "return");
 }
 
-/// The server holds what was seen, and the game still writes its copy. Every reload after a save
+/// The server holds what was seen and writes it with each save. Every reload after a save
 /// must show the last change, and nothing of another character.
 TEST_CASE("seen squares are read again after each save", "[overmap][notes][save]") {
     clear_all_state();
@@ -928,54 +940,68 @@ TEST_CASE("a discovery on an overmap that did not load is refused", "[overmap][n
     CHECK_FALSE(dim.buffer().seen(first));
 }
 
-/// The server reads the masks byte by byte, so a wrong bit would show another square. Compares the
-/// bytes of all three masks with ones made by hand, for mixed, empty and full levels.
-TEST_CASE("a seen document starts with its packed masks", "[overmap][notes][save]") {
+/// The server writes the whole document from what it was told, and the game sends no copy for it.
+/// Uses squares at the ends of rows and levels, and mixed, empty and full levels, so that a square
+/// in a wrong place shows. Every field needs all levels, also the empty ones.
+TEST_CASE("a save writes every field of a seen document", "[overmap][notes][extras][save]") {
     clear_all_state();
+    const auto dim = own_dimension("whole");
     const auto extra = string_id<map_extra>("mx_test_path_cost");
-    const auto om = std::make_unique<overmap>(point_abs_om());
-    om->seen(tripoint_om_omt(9, 0, -OVERMAP_DEPTH)) = true;
-    om->seen(tripoint_om_omt(0, 1, -OVERMAP_DEPTH)) = true;
-    om->explored(tripoint_om_omt(OMAPX - 1, OMAPY - 1, 0)) = true;
-    for (const auto x : std::views::iota(0, OMAPX)) {
-        for (const auto y : std::views::iota(0, OMAPY)) {
-            om->path(tripoint_om_omt(x, y, OVERMAP_HEIGHT)) = true;
+    constexpr auto last = tripoint_abs_omt(OMAPX - 1, OMAPY - 1, 0);
+    constexpr auto route = tripoint_abs_omt(0, 0, OVERMAP_HEIGHT);
+    constexpr auto place = tripoint_abs_omt(3, 4, 0);
+    dim.buffer().get_om_global(first);
+    {
+        // Without the ore that a discovery in the rock can make.
+        auto found = overmap_notes::discovery(dim.buffer());
+        found.mark(tripoint_abs_omt(9, 0, -OVERMAP_DEPTH), true);
+        found.mark(tripoint_abs_omt(0, 1, -OVERMAP_DEPTH), true);
+        for (const auto x : std::views::iota(0, OMAPX)) {
+            for (const auto y : std::views::iota(0, OMAPY)) {
+                found.mark(tripoint_abs_omt(x, y, OVERMAP_HEIGHT), true);
+            }
         }
+        REQUIRE_FALSE(found.commit().refused);
     }
-    om->add_extra(tripoint_om_omt(3, 4, 0), extra);
+    dim.buffer().toggle_explored(last);
+    dim.buffer().toggle_path(route);
+    dim.buffer().add_note(first, "cache");
+    REQUIRE(dim.buffer().add_extra(place, extra));
+    dim.save(first);
 
-    auto out = std::ostringstream{};
-    CHECK(packed_masks(out) == 0);
-    om->serialize_view(out);
-    CHECK(packed_masks(out) == 1);
-
-    const auto mixed = [](const std::map<int, int>& bytes) {
-        auto bits = std::string(4050, '\0');
-        for (const auto& [at, value] : bytes) { bits[at] = static_cast<char>(value); }
-        return '\2' + bits;
+    const auto text = saved_view(dim);
+    CHECK(text.starts_with("# version 30\n"));
+    const auto document = members_of(text);
+    for (const auto* const name : {"visible", "explored", "path", "notes", "extras"}) {
+        CAPTURE(name);
+        CHECK(document.at(name).size() == OVERMAP_LAYERS);
+    }
+    const auto level = [&](const char* const name, const int z) {
+        return document.at(name).at(z + OVERMAP_DEPTH).dump();
     };
-    const auto empty = [](int levels) { return std::string(levels, '\0'); };
-    const auto visible = mixed({{1, 0x02}, {22, 0x10}}) + empty(20);
-    const auto explored = empty(10) + mixed({{4049, 0x80}}) + empty(10);
-    const auto path = empty(20) + '\1';
-    const auto masks = visible + explored + path;
-    const auto text = out.str();
-    REQUIRE(text.starts_with(masks));
+    CHECK(level("visible", -OVERMAP_DEPTH)
+          == "[[false,9],[true,1],[false,170],[true,1],[false,32219]]");
+    CHECK(level("visible", 0) == "[[false,32400]]");
+    CHECK(level("visible", OVERMAP_HEIGHT) == "[[true,32400]]");
+    CHECK(level("explored", 0) == "[[false,32399],[true,1]]");
+    CHECK(level("path", OVERMAP_HEIGHT) == "[[true,1],[false,32399]]");
+    CHECK(level("notes", 0) == R"([[10,20,"cache",false,0]])");
+    CHECK(level("notes", 1) == "[]");
+    CHECK(level("extras", 0) == R"([[3,4,"mx_test_path_cost"]])");
+    CHECK(level("extras", 1) == "[]");
 
-    const auto document = text.substr(masks.size());
-    CHECK(document.starts_with("# version "));
-    const auto members = nlohmann::json::parse(document.substr(document.find('\n')));
-    CHECK(members.size() == 2);
-    CHECK(members.at("notes").size() == OVERMAP_LAYERS);
-    CHECK(members.at("extras").at(OVERMAP_DEPTH).dump() == R"([[3,4,"mx_test_path_cost"]])");
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(route));
+    CHECK_FALSE(dim.buffer().seen(first));
+    CHECK(dim.buffer().is_explored(last));
+    CHECK(dim.buffer().is_path(route));
+    CHECK(dim.buffer().note(first) == "cache");
+    CHECK(dim.buffer().extra(place) == extra);
 }
 
-/// The server makes the saved document from the masks, also when no save is open. Each mask has
-/// another square off the diagonal, so that swapped masks, rows or bits show in the document and
-/// after a reload, and the note must come through unchanged.
-TEST_CASE("packed masks are saved as the squares of the document", "[overmap][notes][save]") {
-    const auto direct = GENERATE(false, true);
-    CAPTURE(direct);
+/// Each layer has another square off the diagonal, so that swapped layers, rows or columns show in
+/// the document and after a reload, and the note must come through unchanged.
+TEST_CASE("map layers are saved as the squares of the document", "[overmap][notes][save]") {
     clear_all_state();
     const auto dim = own_dimension("packed");
     constexpr auto third = tripoint_abs_omt(15, 20, 0);
@@ -983,18 +1009,11 @@ TEST_CASE("packed masks are saved as the squares of the document", "[overmap][no
     dim.buffer().toggle_explored(second);
     dim.buffer().toggle_path(third);
     dim.buffer().add_note(first, "cache \u00e9");
-    if (direct) {
-        dim.buffer().get_om_global(first).om->save(dim.id);
-    } else {
-        dim.save(first);
-    }
+    dim.save(first);
 
-    auto text = std::string{};
-    REQUIRE(g->get_active_world()->read_overmap_player_visibility(
-        dim.id.str(), project_to<coords::om>(first.xy()),
-        [&](std::istream& in) { text.assign(std::istreambuf_iterator<char>(in), {}); }));
+    const auto text = saved_view(dim);
     REQUIRE(text.starts_with("# version "));
-    const auto document = nlohmann::json::parse(text.substr(text.find('\n')));
+    const auto document = members_of(text);
     const auto level = [&](const std::string& name) {
         return document.at(name).at(OVERMAP_DEPTH).dump();
     };
@@ -1052,6 +1071,14 @@ struct lost_land {
     /// The database of the character.
     auto own_file() const -> std::string {
         return folder + "/" + base64_encode(get_avatar().get_save_id()) + ".sqlite3";
+    }
+    /// Put bytes that nothing can read in the place of what the character saw.
+    auto damage_seen() const -> void {
+        const auto own = opened(own_file());
+        const auto damage =
+            "UPDATE files SET data = x'00' WHERE path LIKE '%" + dim.id.str() + "%'";
+        REQUIRE(sqlite3_exec(own.get(), damage.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_changes(own.get()) == 1);
     }
     /// What the character saw, as the save has it.
     auto seen_document() const -> std::string {
@@ -1134,13 +1161,7 @@ TEST_CASE("an overmap made anew replaces a damaged seen document", "[overmap][no
     clear_all_state();
     const auto dim = own_dimension("damaged");
     const auto land = lost_land(dim);
-    {
-        const auto own = lost_land::opened(land.own_file());
-        const auto damage =
-            "UPDATE files SET data = x'00' WHERE path LIKE '%" + dim.id.str() + "%'";
-        REQUIRE(sqlite3_exec(own.get(), damage.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
-        REQUIRE(sqlite3_changes(own.get()) == 1);
-    }
+    land.damage_seen();
     const auto told = capture_debugmsg_during([&] {
         CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
     });
@@ -1150,6 +1171,74 @@ TEST_CASE("an overmap made anew replaces a damaged seen document", "[overmap][no
     dim.reopen(first);
     CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
     CHECK(dim.buffer().seen(second));
+}
+
+/// The document can break on the disk after the server has read it, when the save has no terrain
+/// of the overmap either. The server still holds all that the character saw, so nothing of it may
+/// go. The player must hear of the damage at each opening until a save has repaired it. A save
+/// that is given up repairs nothing and leaves the damaged bytes. The good one keeps a copy of
+/// them and writes every field, which must come back after the server has dropped its own record.
+TEST_CASE("a lost seen document is told until a save repairs it", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("told_lost");
+    const auto land = lost_land(dim);
+    land.check();
+    land.damage_seen();
+    const auto told = [&] { return capture_debugmsg_during([&] { dim.reopen(first); }); };
+    /// The rows of the dimension that have the damaged bytes and meet `condition`.
+    const auto damaged_rows = [&](const std::string& condition) {
+        const auto own = lost_land::opened(land.own_file());
+        auto rows = 0;
+        const auto count = [](void* sum, int, char**, char**) {
+            ++*static_cast<int*>(sum);
+            return 0;
+        };
+        const auto query =
+            "SELECT path FROM files WHERE data = x'00' AND path LIKE '%" + dim.id.str()
+            + "%' AND path " + condition;
+        REQUIRE(sqlite3_exec(own.get(), query.c_str(), count, &rows, nullptr) == SQLITE_OK);
+        return rows;
+    };
+    CHECK_THAT(told(), Catch::Matchers::Contains("is lost"));
+    CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
+    land.check();
+    REQUIRE_FALSE(dim.buffer().seen(second));
+    dim.buffer().set_seen(second, true);
+
+    g->get_active_world()->start_save_tx();
+    dim.buffer().get_om_global(first).om->save(dim.id);
+    g->get_active_world()->rollback_save_tx();
+    CHECK(damaged_rows("NOT LIKE '%.unreadable'") == 1);
+    CHECK_THAT(told(), Catch::Matchers::Contains("is lost"));
+    land.check();
+    CHECK(dim.buffer().seen(second));
+
+    dim.save(first);
+    CHECK(damaged_rows("NOT LIKE '%.unreadable'") == 0);
+    CHECK(damaged_rows("LIKE '%.unreadable'") == 1);
+    CHECK(told() == "");
+    // Only the save can answer now.
+    g->get_active_world()->release_player_db();
+    CHECK(told() == "");
+    CHECK_FALSE(dim.buffer().get_om_global(first).om->failed_to_load());
+    land.check();
+    CHECK(dim.buffer().seen(second));
+}
+
+/// Only a save may write what was seen. Without one the server refuses the document, and then the
+/// terrain must not reach the disk alone. The same overmap must still save afterwards.
+TEST_CASE("an overmap is not saved outside a save", "[overmap][notes][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("no_save");
+    dim.buffer().set_seen(first, true);
+
+    CHECK_THROWS(dim.buffer().get_om_global(first).om->save(dim.id));
+
+    CHECK_FALSE(
+        g->get_active_world()->overmap_exists(dim.id.str(), project_to<coords::om>(first.xy())));
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().seen(first));
 }
 
 /// Only the seen squares of the document are damaged, and the land is lost. The new land opens with
@@ -1226,6 +1315,270 @@ TEST_CASE("an overmap made anew loses only damaged path marks", "[overmap][notes
     CHECK_FALSE(dim.buffer().is_path(first));
     CHECK(dim.buffer().is_path(second));
     check_rest();
+}
+
+/// Only the map extras of the document are damaged, and the land is lost. The player is told once,
+/// the extras are gone, and everything else that the character had there stays.
+TEST_CASE("an overmap made anew loses only damaged map extras", "[overmap][notes][extras][save]") {
+    clear_all_state();
+    const auto source = own_dimension("whole_extras");
+    const auto dim = own_dimension("bad_extras");
+    auto members = members_of(lost_land(source).seen_document());
+    members["extras"] = nlohmann::ordered_json::parse("[[[3,4]]]");
+    leave_files(dim, {.seen = "# version 30\n" + members.dump()});
+
+    const auto check_rest = [&] {
+        const auto at = dim.buffer().get_om_global(first);
+        CHECK_FALSE(at.om->failed_to_load());
+        CHECK(at.om->seen(at.local));
+        CHECK(at.om->explored(at.local));
+        CHECK(at.om->path(at.local));
+        CHECK(at.om->note(at.local) == "cache");
+    };
+    const auto told = capture_debugmsg_during([&] { dim.buffer().get_om_global(first); });
+    CHECK_THAT(told, Catch::Matchers::Contains("the map extras of overmap"));
+    CHECK_FALSE(dim.buffer().has_extra(first));
+    check_rest();
+
+    // The save replaces the damaged extras, so nothing is told again.
+    REQUIRE(dim.buffer().add_extra(second, string_id<map_extra>("mx_test_path_cost")));
+    dim.save(first);
+    CHECK(members_of(saved_view(dim)).at("extras").size() == OVERMAP_LAYERS);
+    CHECK(capture_debugmsg_during([&] { dim.reopen(first); }) == "");
+    CHECK_FALSE(dim.buffer().has_extra(first));
+    CHECK(dim.buffer().has_extra(second));
+    check_rest();
+}
+
+/// An old save can name one square twice, or an extra of a mod that is gone, and a newer game can
+/// add members. A change replaces or removes only the first extra of its square. Everything else
+/// must come out of the save as it went in, and in the same order.
+TEST_CASE("a changed map extra leaves the others as they were", "[overmap][notes][extras][save]") {
+    clear_all_state();
+    const auto source = own_dimension("source_extras");
+    const auto dim = own_dimension("old_extras");
+    const auto known = string_id<map_extra>("mx_test_path_cost");
+    constexpr auto twice = tripoint_abs_omt(3, 4, 0);
+    constexpr auto added = tripoint_abs_omt(8, 9, 0);
+    auto members = members_of(lost_land(source).seen_document());
+    members["extras"][OVERMAP_DEPTH] = nlohmann::ordered_json::parse(
+        R"([[5,6,"mx_gone_b"],[3,4,"mx_gone_a"],[3,4,"mx_test_path_cost"],[1,2,"mx_gone_a"]])");
+    members["of_a_newer_game"] = "kept";
+    leave_files(dim, {.seen = "# version 30\n" + members.dump()});
+    const auto saved_extras = [&] {
+        dim.save(first);
+        const auto document = members_of(saved_view(dim));
+        CHECK(document.at("of_a_newer_game") == "kept");
+        return document.at("extras").at(OVERMAP_DEPTH).dump();
+    };
+
+    dim.buffer().get_om_global(first);
+    CHECK(dim.buffer().extra(twice).str() == "mx_gone_a");
+    REQUIRE(dim.buffer().add_extra(added, known));
+    CHECK(saved_extras()
+          == R"([[5,6,"mx_gone_b"],[3,4,"mx_gone_a"],[3,4,"mx_test_path_cost"],)"
+             R"([1,2,"mx_gone_a"],[8,9,"mx_test_path_cost"]])");
+
+    dim.reopen(first);
+    REQUIRE(dim.buffer().add_extra(twice, string_id<map_extra>("mx_gone_b")));
+    CHECK(dim.buffer().extra(twice).str() == "mx_gone_b");
+    CHECK(saved_extras()
+          == R"([[5,6,"mx_gone_b"],[3,4,"mx_gone_b"],[3,4,"mx_test_path_cost"],)"
+             R"([1,2,"mx_gone_a"],[8,9,"mx_test_path_cost"]])");
+
+    dim.reopen(first);
+    dim.buffer().delete_extra(twice);
+    CHECK(dim.buffer().extra(twice) == known);
+    CHECK(saved_extras()
+          == R"([[5,6,"mx_gone_b"],[3,4,"mx_test_path_cost"],)"
+             R"([1,2,"mx_gone_a"],[8,9,"mx_test_path_cost"]])");
+}
+
+/// Older games did not check the place of a saved extra. One outside its overmap must not close the
+/// overmap, and must come out of the save as it went in. Nothing may add, replace or remove one
+/// there.
+TEST_CASE("a saved map extra outside its overmap stays", "[overmap][notes][extras][save]") {
+    clear_all_state();
+    const auto source = own_dimension("source_outside");
+    const auto dim = own_dimension("outside_extras");
+    const auto known = string_id<map_extra>("mx_test_path_cost");
+    auto members = members_of(lost_land(source).seen_document());
+    members["extras"][OVERMAP_DEPTH] = nlohmann::ordered_json::parse(
+        R"([[-1,6,"mx_gone_a"],[180,200,"mx_test_path_cost"],[180,200,"mx_gone_b"]])");
+    leave_files(dim, {.seen = "# version 30\n" + members.dump()});
+
+    CHECK(capture_debugmsg_during([&] { dim.reopen(first); }) == "");
+    auto& om = *dim.buffer().get_om_global(first).om;
+    REQUIRE_FALSE(om.failed_to_load());
+    CHECK_FALSE(om.add_extra(tripoint_om_omt(180, 200, 0), string_id<map_extra>("mx_gone_a")));
+    CHECK_FALSE(om.add_extra(tripoint_om_omt(0, -1, 0), known));
+    om.delete_extra(tripoint_om_omt(-1, 6, 0));
+    REQUIRE(dim.buffer().add_extra(second, known));
+
+    dim.save(first);
+    CHECK(members_of(saved_view(dim)).at("extras").at(OVERMAP_DEPTH).dump()
+          == R"([[-1,6,"mx_gone_a"],[180,200,"mx_test_path_cost"],[180,200,"mx_gone_b"],)"
+             R"([12,20,"mx_test_path_cost"]])");
+}
+
+/// The server holds an extra from the moment it is placed. It must show after a reload before the
+/// first save and after it, and a removed one must stay away.
+TEST_CASE("map extras survive a region reload", "[overmap][notes][extras][save]") {
+    clear_all_state();
+    const auto dim = own_dimension("extras");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    REQUIRE(dim.buffer().add_extra(first, extra));
+    dim.reopen(first);
+    CHECK(dim.buffer().extra(first) == extra);
+    CHECK_FALSE(dim.buffer().has_extra(second));
+
+    dim.forget();
+    REQUIRE(g->save(false));
+    dim.reopen(first);
+    CHECK(dim.buffer().extra(first) == extra);
+
+    dim.buffer().delete_extra(first);
+    REQUIRE(dim.buffer().add_extra(second, extra));
+    for (auto i = 0; i < 2; ++i) {
+        dim.reopen(first);
+        CHECK_FALSE(dim.buffer().has_extra(first));
+        CHECK(dim.buffer().extra(second) == extra);
+        dim.save(first);
+    }
+}
+
+/// The extras belong to one character and one dimension. The overmap stays in memory while the name
+/// changes, so the copy of the first character must not come along with the change of the second.
+TEST_CASE(
+    "map extras stay with the character and the dimension", "[overmap][notes][extras][save]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto name = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(name); });
+    const auto dim = own_dimension("own_extras");
+    const auto elsewhere = own_dimension("other_extras");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    REQUIRE(dim.buffer().add_extra(first, extra));
+    dim.save(first);
+    elsewhere.buffer().get_om_global(first);
+    CHECK_FALSE(elsewhere.buffer().has_extra(first));
+
+    you.set_save_id("notes_extras" + get_pid_string());
+    REQUIRE(dim.buffer().add_extra(second, extra));
+    CHECK_FALSE(dim.buffer().has_extra(first));
+    dim.forget();
+    REQUIRE(g->save(false));
+    CHECK(members_of(saved_view(dim)).at("extras").at(OVERMAP_DEPTH).dump()
+          == R"([[12,20,"mx_test_path_cost"]])");
+
+    you.set_save_id(name);
+    dim.reopen(first);
+    CHECK(dim.buffer().has_extra(first));
+    CHECK_FALSE(dim.buffer().has_extra(second));
+}
+
+/// An overmap in memory can still hold what another character had there. The first change of a new
+/// one must start from their own marks: a toggle of a square that only the other had marked sets
+/// the mark. The other one must find everything unchanged.
+TEST_CASE("a change does not start from another character's copy", "[overmap][notes][path]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto name = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(name); });
+    const auto dim = own_dimension("stale");
+    auto& buffer = dim.buffer();
+    buffer.add_note(first, "mine");
+    buffer.toggle_explored(first);
+    buffer.toggle_path(first);
+    dim.save(first);
+    you.set_save_id("notes_stale" + get_pid_string());
+
+    SECTION("an exploration mark") {
+        buffer.toggle_explored(first);
+        CHECK(buffer.is_explored(first));
+        CHECK_FALSE(buffer.is_path(first));
+    }
+    SECTION("a path mark") {
+        buffer.toggle_path(first);
+        CHECK(buffer.is_path(first));
+        CHECK_FALSE(buffer.is_explored(first));
+    }
+    SECTION("a note") {
+        buffer.add_note(second, "theirs");
+        CHECK(buffer.note(second) == "theirs");
+        CHECK_FALSE(buffer.is_explored(first));
+        CHECK_FALSE(buffer.is_path(first));
+    }
+    CHECK_FALSE(buffer.has_note(first));
+
+    you.set_save_id(name);
+    dim.reopen(first);
+    CHECK(dim.buffer().note(first) == "mine");
+    CHECK(dim.buffer().is_explored(first));
+    CHECK(dim.buffer().is_path(first));
+    CHECK_FALSE(dim.buffer().has_note(second));
+}
+
+/// The debug menu renames a character while overmaps are in memory. The extras and the seen land
+/// go along, also when no save has them yet, and a change and a discovery after it belong to the
+/// new name.
+TEST_CASE("map extras follow a renamed character", "[overmap][notes][extras][save]") {
+    const auto is_saved = GENERATE(true, false);
+    CAPTURE(is_saved);
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto old_id = you.get_save_id();
+    const auto restore = on_out_of_scope([&] { you.set_save_id(old_id); });
+    const auto suffix = (is_saved ? "_saved" : "_new") + get_pid_string();
+    const auto before = "notes_before" + suffix;
+    const auto after = "notes_after" + suffix;
+    const auto dim = own_dimension("renamed_extras");
+    const auto extra = string_id<map_extra>("mx_test_path_cost");
+    switch_character(before);
+    REQUIRE(dim.buffer().add_extra(first, extra));
+    dim.buffer().set_seen(first, true);
+    if (is_saved) { dim.save(first); }
+    REQUIRE(g->get_active_world()->rename_player(before, after));
+    you.set_save_id(after);
+
+    CHECK(dim.buffer().extra(first) == extra);
+    CHECK(dim.buffer().seen(first));
+    REQUIRE(dim.buffer().add_extra(second, extra));
+    dim.buffer().set_seen(second, true);
+    CHECK(dim.buffer().seen(second));
+    dim.save(first);
+    dim.reopen(first);
+    CHECK(dim.buffer().extra(first) == extra);
+    CHECK(dim.buffer().extra(second) == extra);
+    CHECK(dim.buffer().seen(first));
+    CHECK(dim.buffer().seen(second));
+}
+
+/// An overmap that did not load is never saved, so an extra on it would be lost. The game places
+/// extras by itself, so a refused one waits for no key, and nothing may look placed.
+TEST_CASE("a map extra on an overmap that did not load is refused", "[overmap][notes][extras]") {
+    using namespace client_screen_test;
+    clear_all_state();
+    const auto dim = own_dimension("no_extras");
+    open_broken(dim.id, first);
+
+    auto waits = 0;
+    auto placed = true;
+    {
+        const auto screen = screen_guard{};
+        open_stack(
+            [&] {
+                placed = dim.buffer().add_extra(first, string_id<map_extra>("mx_test_path_cost"));
+            },
+            [&](const snapshot_t&, const screen_view&) {
+                ++waits;
+                return input_event(KEY_ESCAPE, input_event_t::keyboard);
+            });
+    }
+
+    CHECK(waits == 0);
+    CHECK_FALSE(placed);
+    CHECK_FALSE(dim.buffer().has_extra(first));
 }
 
 /// A mark is set and cleared again on an overmap that was never saved, and then on a saved one. The

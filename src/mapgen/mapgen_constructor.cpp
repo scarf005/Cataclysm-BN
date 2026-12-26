@@ -19,6 +19,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "map_extras.h"
 #include "mapgendata.h"
 #include "math/point.h"
 #include "mongroup.h"
@@ -143,7 +144,18 @@ auto mapgen_constructor::load(const tripoint_abs_omt& omt_pos) -> bool {
     });
 }
 
-auto mapgen_constructor::clear() -> void { owned_submaps_.clear(); }
+auto mapgen_constructor::clear() -> void {
+    owned_submaps_.clear();
+    waiting_extras_.reset();
+}
+
+auto mapgen_constructor::place_extra(const string_id<map_extra>& id) -> void {
+    if (waiting_extras_) {
+        waiting_extras_->push_back(id);
+    } else {
+        MapExtras::note_extra(*this, id);
+    }
+}
 
 auto mapgen_constructor::for_each_submap(const std::function<void(submap&)>& func) const -> void {
     std::ranges::for_each(all_submap_offsets(), [&](const point_omt_sm& offset) {

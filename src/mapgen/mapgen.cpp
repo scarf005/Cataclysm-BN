@@ -4,6 +4,7 @@
 #include "../overmap/overmapbuffer.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_mapgen.h"
 #include "catalua_hooks.h"
@@ -129,6 +130,10 @@ auto mapgen_constructor::generate(
 
     if (!ensure_omt_submaps(when)) { return {}; }
 
+    // The square can still be given up, so its extras wait until it is on the map.
+    waiting_extras_.emplace();
+    const auto no_longer_waits = on_out_of_scope([this] { waiting_extras_.reset(); });
+
     if (lua_generator) {
         generate_with(*lua_generator, when);
     } else if (disable_mapgen) {
@@ -141,6 +146,12 @@ auto mapgen_constructor::generate(
     }
 
     if (!commit_generated_submaps()) { return {}; }
+
+    // Before the hooks, which can look at the extras and add their own. The extras of a map job
+    // wait in its outbox, and the main thread records them before it runs the deferred hooks.
+    const auto extras = std::move(*waiting_extras_);
+    waiting_extras_.reset();
+    for (const auto& extra : extras) { MapExtras::note_extra(*this, extra); }
 
     // Run the Lua on_mapgen_postprocess hook.
     // Main thread: run immediately.  Worker thread: defer (Lua is not thread-safe).

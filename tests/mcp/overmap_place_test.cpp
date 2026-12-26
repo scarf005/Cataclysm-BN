@@ -114,7 +114,9 @@ TEST_CASE("a mission gets a new special", "[overmap][mission]") {
     CHECK(buffer.mapgen_args(target) == buffer.mapgen_args(target + tripoint_west));
 
     const auto dim = g->get_current_dimension_id();
+    g->get_active_world()->start_save_tx();
     buffer.save(dim);
+    g->get_active_world()->commit_save_tx();
     buffer.clear();
     CHECK(buffer.ter(target) == second_tile.id());
     CHECK(buffer.overmap_special_at(target) == two_tiles);

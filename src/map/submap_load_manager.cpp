@@ -5,7 +5,6 @@
 #include "calendar.h"
 #include "cata_cartesian_product.h"
 #include "cata_utility.h"
-#include "clzones.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
 #include "game/map_constants.h"
@@ -408,9 +407,7 @@ auto submap_load_manager::run_lazy_omt_job(mapbuffer& mb, const tripoint_abs_omt
 
 auto submap_load_manager::run_deferred_mapgen_hooks_and_omt_post_passes(
     const horizontal_omt_set& generated_omt_columns) -> void {
-    run_deferred_mapgen_hooks();
-    flush_deferred_zones();
-    run_deferred_autonotes();
+    publish_deferred_mapgen();
     for (const auto& [dim_id, omt_xy] : generated_omt_columns) {
         MAPBUFFER_REGISTRY.get(dim_id).run_omt_pillar_post_pass(omt_xy);
     }
@@ -791,6 +788,9 @@ void submap_load_manager::drain_lazy_loads() {
         } catch (...) { keep_first_failure(failure); }
     }
     if (generated) { run_deferred_mapgen_hooks_and_omt_post_passes(generated_omt_columns); }
+    // Extras can also wait when this made no square. A save, or another character, must not find
+    // them here.
+    run_deferred_autonotes();
     if (failure) { std::rethrow_exception(failure); }
 }
 

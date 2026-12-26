@@ -1,15 +1,11 @@
 #include "map_extras.h"
 
-#include "../overmap/overmapbuffer.h"
-#include "auto_note.h"
 #include "calendar.h"
 #include "debug.h"
 #include "json.h"
 #include "mapgen_async.h"
 #include "mapgen_constructor.h"
 #include "mapgen_server.h"
-#include "options.h"
-#include "overmap/overmapbuffer_registry.h"
 #include "regional_settings.h"
 #include "rng.h"
 #include "shared_write.h"
@@ -77,36 +73,16 @@ auto apply_function(const string_id<map_extra>& id, mapgen_constructor& m) -> vo
 }
 
 auto note_extra(const mapgen_constructor& m, const string_id<map_extra>& id) -> void {
-    const auto& extra = id.obj();
-    const auto abs_omt = m.get_abs_omt();
-    auto& omap = get_overmapbuffer(m.get_bound_dimension());
-    omap.add_extra(abs_omt, id);
-
-    // auto_note_settings (unordered_sets) is not thread-safe, so autonote
-    // processing is deferred to the main thread when called from a map job. Without workers a job
-    // runs on the main thread, and its note waits all the same.
-    if (!is_pool_worker_thread() && !is_worker_mapgen()) {
-        auto_notes::auto_note_settings& autoNoteSettings = get_auto_notes_settings();
-
-        autoNoteSettings.set_discovered(id);
-
-        if (get_option<bool>("AUTO_NOTES") && get_option<bool>("AUTO_NOTES_MAP_EXTRAS")) {
-            if (autoNoteSettings.has_auto_note_enabled(id)) {
-                std::string sprite_prefix;
-                if (extra.looks_like && !extra.looks_like->empty()) {
-                    sprite_prefix = "SPRITE:" + *extra.looks_like + ";";
-                }
-                const std::string mx_note =
-                    sprite_prefix
-                    + string_format(
-                        "%s:%s;<color_yellow>%s</color>: <color_white>%s</color>",
-                        extra.get_symbol(), get_note_string_from_color(extra.color), extra.name(),
-                        extra.description());
-                omap.add_note(abs_omt, mx_note);
-            }
-        }
+    const auto entry = deferred_autonote{
+        .dim = m.get_bound_dimension(),
+        .omt_pos = m.get_abs_omt(),
+        .extra_id = id.str(),
+    };
+    // Without workers a job runs on the main thread, and its extra waits all the same.
+    if (current_mapgen_outbox() != nullptr || is_pool_worker_thread() || is_worker_mapgen()) {
+        push_deferred_autonote(entry);
     } else {
-        push_deferred_autonote({m.get_bound_dimension(), abs_omt, id.str()});
+        record_extra(entry);
     }
 }
 

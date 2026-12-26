@@ -92,36 +92,49 @@ void push_deferred_autonote(deferred_autonote entry) {
     g_autonotes.push_back(std::move(entry));
 }
 
+auto record_extra(const deferred_autonote& entry) -> void {
+    const auto extra_sid = string_id<map_extra>(entry.extra_id);
+    auto& omap = get_overmapbuffer(entry.dim);
+    if (!omap.add_extra(entry.omt_pos, extra_sid)) { return; }
+
+    auto& settings = get_auto_notes_settings();
+    settings.set_discovered(extra_sid);
+    if (!get_option<bool>("AUTO_NOTES") || !get_option<bool>("AUTO_NOTES_MAP_EXTRAS")
+        || !settings.has_auto_note_enabled(extra_sid)) {
+        return;
+    }
+
+    const auto& extra = extra_sid.obj();
+    const auto sprite_prefix =
+        extra.looks_like && !extra.looks_like->empty()
+            ? "SPRITE:" + *extra.looks_like + ";"
+            : std::string{};
+    omap.add_note(
+        entry.omt_pos,
+        sprite_prefix
+            + string_format(
+                "%s:%s;<color_yellow>%s</color>: <color_white>%s</color>", extra.get_symbol(),
+                get_note_string_from_color(extra.color), extra.name(), extra.description()));
+}
+
 void run_deferred_autonotes() {
     std::vector<deferred_autonote> pending;
     {
         std::lock_guard<std::mutex> lk(g_autonote_mutex);
         pending.swap(g_autonotes);
     }
-    if (pending.empty()) { return; }
+    if (pending.empty() || !g->get_active_world()) { return; }
 
-    auto& settings = get_auto_notes_settings();
-    const bool notes_active =
-        get_option<bool>("AUTO_NOTES") && get_option<bool>("AUTO_NOTES_MAP_EXTRAS");
-
-    std::ranges::for_each(pending, [&](const deferred_autonote& entry) {
-        const string_id<map_extra> extra_sid(entry.extra_id);
-        settings.set_discovered(extra_sid);
-
-        if (!notes_active || !settings.has_auto_note_enabled(extra_sid)) { return; }
-
-        const map_extra& extra = extra_sid.obj();
-        std::string sprite_prefix;
-        if (extra.looks_like && !extra.looks_like->empty()) {
-            sprite_prefix = "SPRITE:" + *extra.looks_like + ";";
-        }
-        const std::string mx_note =
-            sprite_prefix
-            + string_format(
-                "%s:%s;<color_yellow>%s</color>: <color_white>%s</color>", extra.get_symbol(),
-                get_note_string_from_color(extra.color), extra.name(), extra.description());
-        get_overmapbuffer(entry.dim).add_note(entry.omt_pos, mx_note);
+    std::ranges::for_each(pending, [](const deferred_autonote& entry) {
+        // A dimension that was left has no overmaps any more, and this must not make them again.
+        if (has_any_overmapbuffer(entry.dim)) { record_extra(entry); }
     });
+}
+
+auto publish_deferred_mapgen() -> void {
+    run_deferred_autonotes();
+    run_deferred_mapgen_hooks();
+    flush_deferred_zones();
 }
 
 auto mapgen_rng_seed(const mapgen_rng_seed_options& opts) -> unsigned int {
