@@ -152,7 +152,6 @@ TEST_CASE(
                         CAPTURE(offered.id);
                         CHECK_FALSE(std::ranges::contains(offered.keys, key));
                     }
-                    const auto& rows = body_of<ec::list_body>(screen, "help:topics").rows;
                     return invoke_event(screen, "bn:key", {.text = key});
                 }
                 case 1:
