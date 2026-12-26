@@ -476,6 +476,10 @@ bool main_menu::opening_screen()
                     sel1 = index;
                     sel2 = sel1 == getopt( main_menu_opts::LOADCHAR ) ? last_world_pos : 0;
                     on_move();
+                    // A client sends the hotkey of the tab as this choice, and BN's opens the help.
+                    if( sel1 == getopt( main_menu_opts::HELP ) ) {
+                        action = "CONFIRM";
+                    }
                 }
             } else if( call->affordance_id == "main_menu:pick" ) {
                 const auto rows = entry_rows();

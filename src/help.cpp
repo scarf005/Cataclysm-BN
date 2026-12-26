@@ -16,6 +16,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "game_client/client_interaction.h"
 #include "fstream_utils.h"
 #include "input.h"
 #include "json.h"
@@ -134,17 +135,32 @@ void help::display_help()
 
     std::string action;
 
+    // BN reads the key of a topic before the action bound to it, such as a step or QUIT. So no
+    // action is offered with such a key, and a client sends it as typed.
+    const auto topic_keys = game_client::key_filter_scope( ctxt, [this]( const std::string &,
+    const input_event & event ) {
+        return event.type != input_event_t::keyboard || std::ranges::none_of( hotkeys, [&](
+        const std::vector<std::string> &keys ) {
+            return std::ranges::contains( keys, std::string( 1, static_cast<char>( event.get_first_input() ) ) );
+        } );
+    } );
+
     // A topic is named by its order in the help data, the index its hotkeys share.
     const auto topic_id = []( const int order ) { return "topic:" + std::to_string( order ); };
     const auto screen = engine_client::screen_scope( ctxt, "help", { .view = [&]( const engine_client::boundary_state & )
     {
         namespace ec = engine_client;
         auto rows = std::vector<ec::row> {};
+        const auto quits = ctxt.keys_bound_to( "QUIT" );
         for( const auto &[order, topic] : help_texts ) {
             const auto name = shortcut_text( c_light_blue, _( topic.first ) );
             const auto keys = order >= 0 &&
                               static_cast<size_t>( order ) < hotkeys.size() ? hotkeys[order] : std::vector<std::string> {};
-            rows.push_back( { .id = topic_id( order ), .label = remove_color_tags( name ), .hotkey = keys.empty() ? std::string{} : keys.front(), .markup = name } );
+            // A topic whose key also quits is left to the typed key: BN shows it and leaves the help.
+            const auto leaves = std::ranges::any_of( keys, [&]( const std::string & key ) {
+                return key.size() == 1 && std::ranges::contains( quits, key.front() );
+            } );
+            rows.push_back( { .id = topic_id( order ), .label = remove_color_tags( name ), .hotkey = keys.empty() || leaves ? std::string{} : keys.front(), .markup = name } );
         }
         return ec::screen_view{
             .title = trim( _( " HELP " ) ),

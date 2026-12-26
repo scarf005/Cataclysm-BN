@@ -13,6 +13,7 @@
 #include "game/map_constants.h"
 #include "init.h"
 #include "json.h"
+#include "help.h"
 #include "main_menu.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -999,3 +1000,28 @@ TEST_CASE(
     CHECK(stage == static_cast<int>(steps.size()) + 3);
 }
 
+/// A client sends the small e as the choice of the Help tab, after which E and ? find it chosen.
+TEST_CASE("the help tab opens the help as its hotkey does", "[menu_screens][engine_client_component]") {
+    const auto worlds = main_menu_worlds{};
+    get_help().load();
+    auto menu = main_menu{};
+    auto stage = 0;
+    open_stack(
+        [&] { CHECK_FALSE(menu.opening_screen()); },
+        [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+            switch (stage++) {
+                case 0:
+                    return invoke_event(screen, "main_menu:tab", {.row = "help"});
+                case 1:
+                    CHECK(screen.kind == "help");
+                    return run_action("QUIT");
+                case 2:
+                    CHECK(screen.kind == "main_menu");
+                    return invoke_event(screen, "bn:key", {.text = "q"});
+                default:
+                    REQUIRE(snapshot.context == "YESNO");
+                    return choose(snapshot, yes_row);
+            }
+        });
+    CHECK(stage == 4);
+}
