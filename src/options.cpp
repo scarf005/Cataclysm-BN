@@ -1893,8 +1893,8 @@ auto write_whole_profile() -> bool
     }, _( "options" ) );
 }
 
-/// The value of each option in the file, after the options that it lacks were added to its end. The
-/// other entries stay, also those that this version does not know.
+/// Fill gaps in menu order when the file follows the catalog. Append new options if the file
+/// has a different order or unknown entries, so all existing rows stay in place.
 auto complete_profile_file() -> std::map<std::string, std::string>
 {
     const auto path = PATH_INFO::options();
@@ -1906,14 +1906,19 @@ auto complete_profile_file() -> std::map<std::string, std::string>
     auto present = std::ostringstream{};
     auto jout = JsonOut( present );
     get_options().serialize( jout );
+    auto catalog = profile_json::parse( present.view() );
     const auto count = rows.size();
-    for( auto &row : profile_json::parse( present.view() ) ) {
-        if( !in_file.contains( row.at( "name" ).get<std::string>() ) ) {
-            rows.push_back( std::move( row ) );
+    auto matched = size_t{0};
+    for( auto &row : catalog ) {
+        if( matched < count && rows[matched].at( "name" ) == row.at( "name" ) ) {
+            row = rows[matched++];
+        } else if( !in_file.contains( row.at( "name" ).get<std::string>() ) ) {
+            rows.push_back( row );
         }
     }
     if( rows.size() != count ) {
-        write_to_file( path, [&]( std::ostream & fout ) { fout << rows.dump( 2 ); } );
+        const auto &complete = matched == count ? catalog : rows;
+        write_to_file( path, [&]( std::ostream & fout ) { fout << complete.dump( 2 ); } );
     }
     return in_file;
 }

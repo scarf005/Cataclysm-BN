@@ -125,3 +125,22 @@ TEST_CASE("a start repairs the preload file from the options", "[options][profil
         CHECK(whole_file(PATH_INFO::preload()) == good);
     }
 }
+
+/// A profile from another display can lack the terminal sizes. Fill the gap in menu order so
+/// the saved list still matches the catalog, including the metadata of existing rows.
+TEST_CASE("a start fills gaps in an ordered profile", "[options][profile_file]") {
+    const auto folder = profile_folder();
+    auto whole = json::parse(folder.text());
+    whole.front()["extra"] = 42;
+    auto rows = json::array();
+    for (const auto& row : whole) {
+        if (row.at("name") != "TERMINAL_X" && row.at("name") != "TERMINAL_Y") {
+            rows.push_back(row);
+        }
+    }
+    REQUIRE(rows.size() + 2 == whole.size());
+    folder.put(rows);
+    ec::assume_profile_server(true);
+    ec::settle_profile();
+    CHECK((json::parse(folder.text()) == whole));
+}
