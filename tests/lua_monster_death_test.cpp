@@ -7,6 +7,7 @@
 #include "event/kill_tracker.h"
 #include "game.h"
 #include "item.h"
+#include "item/harvest.h"
 #include "map/map.h"
 #include "map_helpers.h"
 #include "map_iterator.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
+#include <set>
 #include <string>
 
 namespace {
@@ -400,7 +402,9 @@ TEST_CASE(
     clear_all();
     auto& mon = spawn_east("mon_test_zombie", 8);
     const auto pos = mon.bub_pos();
-    mon.set_hp(-3 * mon.get_hp_max());
+    const auto& harvest = *mon.type->harvest;
+    // Just over the splatter threshold so even the smaller bone and fat shares make a chunk.
+    mon.set_hp(-2 * mon.get_hp_max() - 1);
     mon.die(nullptr);
     REQUIRE(count_items_at(pos, is_corpse) == 1);
     CHECK(
@@ -408,9 +412,16 @@ TEST_CASE(
             pos,
             [](const item& it) { return it.has_flag(flag_id("GIBBED")) && it.damage() == 4000; })
         == 1);
-    auto chunks = 0;
+    auto chunks = std::set<itype_id>{};
     for (const auto& tile : get_map().points_in_radius(pos, 4)) {
-        chunks += count_items_at(tile, [](const item& it) { return !it.is_corpse(); });
+        for (const auto* it : get_map().i_at(tile)) { chunks.insert(it->typeId()); }
     }
-    CHECK(chunks > 0);
+    auto expected = std::set<itype_id>{itype_id("meat_tainted"), itype_id("bone_tainted")};
+    for (const auto& part : harvest) {
+        if (part.type == "flesh" || part.type == "bone") { expected.emplace(part.drop); }
+    }
+    for (const auto& id : expected) {
+        CAPTURE(id.str());
+        CHECK(chunks.contains(id));
+    }
 }

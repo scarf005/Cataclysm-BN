@@ -1,7 +1,9 @@
 #include "avatar.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/lua_reload.h"
 #include "catalua/lua_use_options.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
@@ -14,18 +16,25 @@
 #include "game_client/client_memory.h"
 #include "init.h"
 #include "item.h"
+#include "item_factory.h"
 #include "itype.h"
 #include "iuse.h"
+#include "iuse_actor.h"
 #include "json.h"
 #include "map/map.h"
+#include "monster.h"
+#include "npc.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "translations.h"
 #include "type_id.h"
+#include "units.h"
 
 #include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -79,6 +88,115 @@ auto load_use(const std::string& json) -> std::unique_ptr<iuse_actor> {
 }
 
 } // namespace
+
+/// Keep just the elements, as the bomb, purifier and trap scripts do. Collect the source
+/// lists twice before reading any of the saved values.
+TEST_CASE("Lua can keep ammo, mutations and tiles after collection", "[lua][lua_gc_values]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& you = get_avatar();
+    you.clear_mutations();
+    you.set_mutation(trait_id("TEST_PURIFIABLE_FANGS"));
+    auto drone = monster(mtype_id("mon_test_bomb_drone"));
+    drone.ammo = {{itype_id("test_grenade_act"), 1}};
+    const auto script = lua().load(R"(
+        local drone, who = ...
+        local bomb = drone:pick_bombs({ count = 1 })[1]
+        local mutation = who:get_unlocked_mutations()[1]
+        local tile = gapi.get_map():points_in_radius(who:get_pos_ms(), 0)[1]
+        collectgarbage("collect")
+        collectgarbage("collect")
+        who:purify()
+        return bomb:str(), mutation:str(), tile == who:get_pos_ms()
+    )");
+    REQUIRE(script.valid());
+    const auto result = sol::protected_function(script)(&drone, &you);
+    REQUIRE(result.valid());
+    CHECK(result.get<std::string>(0) == "test_grenade_act");
+    CHECK(result.get<std::string>(1) == "TEST_PURIFIABLE_FANGS");
+    CHECK(result.get<bool>(2));
+    CHECK_FALSE(you.has_trait(trait_id("TEST_PURIFIABLE_FANGS")));
+}
+
+/// A mod can replace just the use function. Register it in a separate factory and load an item
+/// from JSON so the inventory and NPC queries exercise the same casts as in the game.
+TEST_CASE(
+    "function overrides keep the native item queries",
+    "[lua][lua_use_options][lua_iuse_override]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto factory = Item_factory();
+    {
+        const auto game = lua()["game"].get<sol::table>();
+        const auto restore = on_out_of_scope([&] { lua()["game"] = game; });
+        auto isolated = lua().create_table_with("cata_internal", game["cata_internal"]);
+        for (const auto& table : cata::callback_tables) {
+            isolated[table.name] = lua().create_table();
+        }
+        lua()["game"] = isolated;
+        lua().script(R"(
+            game.iuse_functions.holster = function(p) return p.options.multi end
+            game.iuse_functions.bandolier = function(p) return p.options.draw_cost end
+            game.iuse_functions.explosion = function(p) return p.options.fields_radius end
+        )");
+        cata::reg_lua_icallback_actors(*DynamicDataLoader::get_instance().lua, factory);
+    }
+    auto& you = get_avatar();
+    const auto load_item = [&](const std::string& action) {
+        auto stream = std::istringstream(
+            R"([{"type":"GENERIC","id":"test_override","name":"test item","symbol":"*","color":"white",
+                "description":"","use_action":)"
+            + action + "}]");
+        auto jsin = JsonIn(stream, "data/mods/some_mod/items.json");
+        jsin.start_array();
+        factory.load_generic(jsin.get_object(), "some_mod");
+        factory.finalize();
+        const auto items = factory.find([](const itype& type) {
+            return type.get_id() == itype_id("test_override");
+        });
+        REQUIRE(items.size() == 1);
+        REQUIRE(items.front()->use_methods.size() == 1);
+        return item::spawn(items.front());
+    };
+    SECTION("holster") {
+        const auto holder = load_item(
+            R"({"type":"holster","max_volume":"1 L","min_volume":"250 ml","skills":["pistol"]})");
+        const auto* actor = dynamic_cast<const holster_actor*>(
+            holder->type->use_methods.at("holster").get_actor_ptr());
+        REQUIRE(actor);
+        CHECK(actor->use(you, *holder, false, you.bub_pos()) == 1);
+        CHECK(holder->get_total_capacity() == 1000_ml);
+        auto gun = item::spawn("glock_19");
+        REQUIRE(holder->can_holster(*gun));
+        CHECK_FALSE(actor->store(you, *holder, std::move(gun)));
+        REQUIRE_FALSE(holder->contents.empty());
+        CHECK(holder->contents.front().typeId() == itype_id("glock_19"));
+    }
+    SECTION("bandolier") {
+        const auto belt = load_item(R"({"type":"bandolier","capacity":17,"ammo":"223"})");
+        const auto* actor = dynamic_cast<const bandolier_actor*>(
+            belt->type->use_methods.at("bandolier").get_actor_ptr());
+        REQUIRE(actor);
+        CHECK(actor->use(you, *belt, false, you.bub_pos()) == 100);
+        CHECK(belt->ammo_capacity() == 17);
+        CHECK(belt->get_total_capacity() > 0_ml);
+        auto& person = spawn_npc(you.bub_pos() + point_east, "test_talker");
+        clear_character(person);
+        auto rounds = item::spawn("test_kit_round", calendar::turn, 20);
+        REQUIRE(belt->can_put_in_bandolier(*rounds));
+        person.i_add(std::move(rounds));
+        REQUIRE(actor->reload(person, *belt));
+        CHECK(belt->ammo_remaining() == 17);
+    }
+    SECTION("explosion") {
+        const auto bomb = load_item(R"({"type":"explosion","explosion":{"damage":70,"radius":4}})");
+        const auto* actor = dynamic_cast<const explosion_iuse*>(
+            bomb->type->use_methods.at("explosion").get_actor_ptr());
+        REQUIRE(actor);
+        CHECK(actor->use(you, *bomb, false, you.bub_pos()) == -1);
+        CHECK(actor->explosion.safe_range() == 5);
+    }
+}
 
 /// Two items share the function and differ in JSON. An item made with copy-from has the options of
 /// its base, and one that only names the use has the defaults.

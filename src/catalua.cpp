@@ -9,12 +9,15 @@
 #include <clocale>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "enchantments/enchantment_condition.h"
@@ -826,6 +829,54 @@ auto run_dialogue_callback( const std::string &topic_id,
     return std::nullopt;
 }
 
+namespace
+{
+
+/// Both forms of a Lua use must supply the concrete actor that native item queries expect.
+auto make_lua_iuse_actor( const std::string &key,
+                          const sol::object &entry ) -> std::unique_ptr<iuse_actor>
+{
+    auto functions = lua_iuse_functions{};
+    if( entry.get_type() == sol::type::function ) {
+        functions.use = entry.as<sol::function>();
+    } else if( entry.get_type() == sol::type::table ) {
+        const auto tbl = entry.as<sol::table>();
+        functions = lua_iuse_functions{
+            .use = tbl.get<sol::function>( "use" ),
+            .can_use = tbl.get_or<sol::function>( "can_use", sol::lua_nil ),
+            .on_tick = tbl.get_or<sol::function>( "on_tick", sol::lua_nil ),
+            .on_placed = tbl.get_or<sol::function>( "on_placed", sol::lua_nil ),
+            .info = tbl.get_or<sol::function>( "info", sol::lua_nil ),
+            .read = tbl.get_or<sol::function>( "read", sol::lua_nil ),
+            .check = tbl.get_or<sol::function>( "check", sol::lua_nil ),
+            .get_name = tbl.get_or<sol::function>( "get_name", sol::lua_nil ),
+            .activatable = tbl.get_or( "activatable", true ),
+        };
+    } else {
+        throw std::runtime_error( "invalid iuse object type, expected table or function" );
+    }
+
+    const auto typed = [&]<typename Actor>() {
+        if( functions.read == sol::lua_nil ) {
+            const auto lua = sol::state_view( entry.lua_state() );
+            functions.read = lua["game"]["cata_internal"]["iuse_readers"][key];
+        }
+        return std::make_unique<Actor>( key, std::move( functions ) );
+    };
+    if( key == "transform" ) { return typed.operator()<iuse_transform>(); }
+    if( key == "delayed_transform" ) { return typed.operator()<delayed_transform_iuse>(); }
+    if( key == "set_transform" ) { return typed.operator()<set_transform_iuse>(); }
+    if( key == "set_transformed" ) { return typed.operator()<set_transformed_iuse>(); }
+    if( key == "place_monster" ) { return typed.operator()<place_monster_iuse>(); }
+    if( key == "explosion" ) { return typed.operator()<explosion_iuse>(); }
+    if( key == "holster" ) { return typed.operator()<holster_actor>(); }
+    if( key == "bandolier" ) { return typed.operator()<bandolier_actor>(); }
+    if( key == "firestarter" ) { return typed.operator()<firestarter_actor>(); }
+    return std::make_unique<lua_iuse_actor>( key, std::move( functions ) );
+}
+
+} // namespace
+
 void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
 {
     sol::state &lua = state.lua;
@@ -844,69 +895,15 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
 
     const auto recipe_funcs = live_functions( lua, "recipe_functions" );
 
-    auto it = iuse_funcs.begin();
-    while( it != iuse_funcs.end() ) {
-        const auto ref = *it;
-        std::string key;
+    for( const auto &[id, entry] : iuse_funcs ) {
+        auto key = std::string{};
         try {
-            key = ref.first.as<std::string>();
-
-            switch( ref.second.get_type() ) {
-                case sol::type::function: {
-                    auto func = ref.second.as<sol::function>();
-                    ifactory.add_actor( std::make_unique<lua_iuse_actor>(
-                                            key,
-                                            lua_iuse_functions{ .use = std::move( func ) } ) );
-                    break;
-                }
-                case sol::type::table: {
-                    const auto tbl = ref.second.as<sol::table>();
-                    auto functions = lua_iuse_functions{
-                        .use = tbl.get<sol::function>( "use" ),
-                        .can_use = tbl.get_or<sol::function>( "can_use", sol::lua_nil ),
-                        .on_tick = tbl.get_or<sol::function>( "on_tick", sol::lua_nil ),
-                        .on_placed = tbl.get_or<sol::function>( "on_placed", sol::lua_nil ),
-                        .info = tbl.get_or<sol::function>( "info", sol::lua_nil ),
-                        .read = tbl.get_or<sol::function>( "read", sol::lua_nil ),
-                        .check = tbl.get_or<sol::function>( "check", sol::lua_nil ),
-                        .get_name = tbl.get_or<sol::function>( "get_name", sol::lua_nil ),
-                        .activatable = tbl.get_or( "activatable", true ),
-                    };
-                    const auto add = [&]<typename Actor>() {
-                        ifactory.add_actor( std::make_unique<Actor>( key, std::move( functions ) ) );
-                    };
-                    if( key == "transform" ) {
-                        add.operator()<iuse_transform>();
-                    } else if( key == "delayed_transform" ) {
-                        add.operator()<delayed_transform_iuse>();
-                    } else if( key == "set_transform" ) {
-                        add.operator()<set_transform_iuse>();
-                    } else if( key == "set_transformed" ) {
-                        add.operator()<set_transformed_iuse>();
-                    } else if( key == "place_monster" ) {
-                        add.operator()<place_monster_iuse>();
-                    } else if( key == "explosion" ) {
-                        add.operator()<explosion_iuse>();
-                    } else if( key == "holster" ) {
-                        add.operator()<holster_actor>();
-                    } else if( key == "bandolier" ) {
-                        add.operator()<bandolier_actor>();
-                    } else if( key == "firestarter" ) {
-                        add.operator()<firestarter_actor>();
-                    } else {
-                        add.operator()<lua_iuse_actor>();
-                    }
-                    break;
-                }
-                default: {
-                    throw std::runtime_error( "invalid iuse object type, expected table or function" );
-                }
-            }
-        } catch( std::runtime_error &e ) {
+            key = id.as<std::string>();
+            ifactory.add_actor( make_lua_iuse_actor( key, entry ) );
+        } catch( const std::runtime_error &e ) {
             debugmsg( "Failed to extract iuse_functions k='%s': %s", key, e.what() );
             break;
         }
-        ++it;
     }
 
     // Before the JSON loads, which names the attacks by id.

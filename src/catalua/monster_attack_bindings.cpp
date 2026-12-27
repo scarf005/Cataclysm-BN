@@ -437,8 +437,11 @@ auto cata::detail::reg_monster_attacks(sol::usertype<monster>& ut) -> void {
         m.dragged_foe_id = who.getID();
     });
     DOC("Every type of ammo that the monster carries or has used up, always in the same order.");
-    luna::set_fx(ut, "get_ammo_types", [](const monster& m) -> std::vector<itype_id> {
-        return m.ammo | std::views::keys | std::ranges::to<std::vector<itype_id>>();
+    DOC_RETURNS("ItypeId[]");
+    luna::set_fx(ut, "get_ammo_types", [](const monster& m, sol::this_state state) -> sol::table {
+        auto ids = sol::state_view(state).create_table(static_cast<int>(m.ammo.size()), 0);
+        for (const auto& id : m.ammo | std::views::keys) { ids.add(itype_id(id)); }
+        return ids;
     });
     DOC("The volume of the monster at its present size.");
     luna::set_fx(ut, "get_volume", [](const monster& m) -> units::volume {

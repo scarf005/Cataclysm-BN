@@ -1427,7 +1427,11 @@ void cata::detail::reg_character( sol::state &lua )
 
         SET_FX_T( crossed_threshold, bool() const );
         DOC( "Mutations that neither the start of the character nor a threshold holds in place. A purifier can remove those that are `purifiable`." );
-        luna::set_fx( ut, "get_unlocked_mutations", &iuse::unlocked_mutations );
+        DOC_RETURNS( "MutationBranchId[]" );
+        luna::set_fx( ut, "get_unlocked_mutations", []( const Character & who )
+        {
+            return sol::as_table( iuse::unlocked_mutations( who ) );
+        } );
         DOC( "Records that the character takes a mutagen or purifier, and lets the body reject it, with the harm and the messages of that." );
         DOC( "`technique` is how, such as `consumed_mutagen` or `injected_purifier`. Returns nil if the dose works, or the charges that the rejected dose used up." );
         luna::set_fx( ut, "take_mutagen", []( UT_CLASS & c, const item & dose,

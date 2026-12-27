@@ -284,11 +284,7 @@ local factor = function(opts) return gapi.rng(opts.low, opts.high) / 1000 end
 
 ---Removes up to four mutations, as a purifier does.
 function Character:purify()
-  -- A copy, because one cannot take entries out of a list of the engine.
-  local left = {}
-  for _, mutation in ipairs(self:get_unlocked_mutations()) do
-    table.insert(left, mutation)
-  end
+  local left = self:get_unlocked_mutations()
   if #left == 0 then
     self:tell({ text = locale.gettext("You feel cleansed.") })
     return

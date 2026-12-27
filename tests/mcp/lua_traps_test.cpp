@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catalua/catalua_impl.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
@@ -14,8 +15,10 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "overmap/overmapbuffer.h"
 #include "player_helpers.h"
 #include "rng.h"
+#include "sounds.h"
 #include "state_helpers.h"
 #include "timed_event.h"
 #include "trap.h"
@@ -251,21 +254,40 @@ TEST_CASE("ledge traps drop walkers but spare fliers", "[trap][lua][lua_ledge]")
 /// A thrown rock leaves the alarm set. The spell fires for a creature and returns the cans once.
 TEST_CASE("a spell trap waits for a creature", "[trap][lua][lua_spell_trap]") {
     clear_all_state();
+    const auto cleanup = on_out_of_scope([] { sounds::reset_sounds(); });
+    const auto& heard = get_map().m_sound_cache.sound_instances;
     const auto pos = east_of_avatar();
     set_off("tr_can_alarm", pos, nullptr);
     REQUIRE(has_trap("tr_can_alarm", pos));
+    get_map().batch_flood_fill_sounds();
+    CHECK(heard.empty());
     auto& mon = spawn_test_monster("mon_zombie", pos);
     get_map().tr_at(pos).trigger(pos, &mon);
     CHECK(has_trap("tr_null", pos));
     CHECK(count_at(pos, "can_alarm_trap") == 1);
+    get_map().batch_flood_fill_sounds();
+    REQUIRE(heard.size() == 1);
+    CHECK(heard.front().sound.description == "empty cans clattering!");
+    CHECK(heard.front().sound.volume == 25);
 }
 
 /// The shifting hall reacts only to people and consumes the trap before updating the map.
 TEST_CASE("the shifting hall waits for a person", "[trap][lua][lua_regen]") {
     clear_all_state();
+    const auto omt = get_avatar().abs_omt_pos();
+    const auto previous = ACTIVE_OVERMAP_BUFFER.ter(omt);
+    const auto restore = on_out_of_scope([&] { ACTIVE_OVERMAP_BUFFER.ter_set(omt, previous); });
+    ACTIVE_OVERMAP_BUFFER.ter_set(omt, oter_id("field"));
+    // The north-facing layout places its next trigger at (11, 11) and the floor at (13, 11).
+    // Moving the avatar can shift the loaded map, so take the local position afterwards.
+    get_avatar().setpos(project_combine(omt, point_omt_ms(11, 11)));
     const auto pos = get_avatar().bub_pos();
+    const auto floor = pos + tripoint_rel_ms(2, 0, 0);
+    get_map().ter_set(floor, ter_id("t_dirt"));
     set_off("tr_microlab_shifting_hall", pos, nullptr);
     REQUIRE(has_trap("tr_microlab_shifting_hall", pos));
+    CHECK(get_map().ter(floor) == ter_id("t_dirt"));
     get_map().tr_at(pos).trigger(pos, &get_avatar());
-    CHECK_FALSE(has_trap("tr_microlab_shifting_hall", pos));
+    CHECK(get_map().ter(floor) == ter_id("t_strconc_floor"));
+    CHECK(get_map().tr_at(pos).map_regen_target() == "microlab_shifting_hall_2");
 }

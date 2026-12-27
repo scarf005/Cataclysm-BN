@@ -65,6 +65,9 @@ end
 for name, death in pairs(require("lua/monster_deaths")) do
   game.monster_death_functions[name] = death
 end
+-- Native item queries still need the JSON defaults when a mod replaces a use with a function.
+local iuse_readers = {}
+game.cata_internal.iuse_readers = iuse_readers
 for _, uses in ipairs({
   require("lua/iuse/items"),
   require("lua/iuse/mutagens"),
@@ -108,6 +111,7 @@ for _, uses in ipairs({
 }) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use
+    if type(use) == "table" then iuse_readers[name] = use.read end
   end
 end
 game.bionic_functions["bio_minirose"] = { on_activate = function(...) mod.minirose.on_activate(...) end }
