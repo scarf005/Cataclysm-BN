@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "bionics.h"
+#include "calendar.h"
 #include "catacharset.h"
 #include "catch/catch.hpp"
 #include "client_screen_support.h"
@@ -10,9 +11,11 @@
 #include "fork_cases.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "game/bodypart.h"
 #include "game/map_constants.h"
 #include "help.h"
 #include "init.h"
+#include "item.h"
 #include "json.h"
 #include "main_menu.h"
 #include "map/map.h"
@@ -21,10 +24,12 @@
 #include "map/submap_load_manager.h"
 #include "mod_manager.h"
 #include "mutation.h"
+#include "newcharacter.h"
 #include "options_helpers.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
+#include "pldata.h"
 #include "skill.h"
 #include "state_helpers.h"
 #include "type_id.h"
@@ -36,6 +41,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <map>
@@ -989,6 +995,112 @@ auto leave_by_failed_loads() -> void {
     REQUIRE(g->load(save_t::from_save_id("Kestrel")));
     REQUIRE(g->save(false));
     worlds.check_markers(true, "a failed load, in its own world");
+}
+
+/// Finish the preset from its overview, optionally checking it before and after a new description.
+auto finish_preset(
+    const std::string& name, const std::function<void(const char*)>& check_transfer = {}) -> void {
+    const auto guard = screen_guard{};
+    auto made = false;
+    auto visits = 0;
+    open_stack([&] { made = get_avatar().create(character_type::TEMPLATE, name); },
+               [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
+                   if (snapshot.context == "YESNO") { return choose(snapshot, yes_row); }
+                   REQUIRE(selected_tab(screen, "newchar:tabs") == "overview");
+                   ++visits;
+                   if (check_transfer) {
+                       check_transfer(visits == 1 ? "template load" : "new description");
+                       if (visits == 1) { return run_action("RANDOMIZE_CHAR_DESCRIPTION"); }
+                       CHECK(get_avatar().name != name);
+                   }
+                   return run_action("NEXT_TAB");
+               });
+    REQUIRE(made);
+    REQUIRE(visits == (check_transfer ? 2 : 1));
+}
+
+/// A regular preset starts a fresh survivor. Give the template a wound and no gear, then check
+/// that finishing the overview restores full health and supplies the profession's starting items.
+TEST_CASE(
+    "a regular preset resets wounds and supplies profession gear",
+    "[menu_screens][new_character][transfer_template]") {
+    const auto preset = [] {
+        const auto world = format_world(save_format::V2_COMPRESSED_SQLITE3);
+        auto& you = get_avatar();
+        const auto left = bodypart_str_id("arm_l");
+        you.name = "Preset140";
+        you.set_part_hp_cur(left, 46);
+        you.get_part(left).set_damage_bandaged(38);
+        you.save_template("Preset140", points_left{});
+        you = avatar{};
+        finish_preset("Preset140");
+        CHECK(you.get_part_hp_cur(left) == 84);
+        CHECK(you.get_part_hp_max(left) == 84);
+        CHECK(you.get_part(left).get_damage_bandaged() == 0);
+        CHECK(you.is_wearing(itype_id("jeans")));
+        CHECK(player_has_item_of_type("pockknife"));
+    };
+    CHECK(passes_in_own_process(preset));
+}
+
+/// Export a saved survivor through the world menu. The hand and wounds belong to the saved body,
+/// so check them on both overview visits, after starting in another world and after reloading.
+TEST_CASE(
+    "a transfer keeps the wielded knife and treated wounds",
+    "[menu_screens][new_character][transfer_template][save]") {
+    const auto transfer = [] {
+        auto destination = format_world(save_format::V2_COMPRESSED_SQLITE3);
+        format_world::open(*destination.before);
+        disable_mapgen = false;
+        auto& you = get_avatar();
+        const auto name = std::string{"Transfer140"};
+        switch_character(name);
+        you.name = name;
+        const auto left = bodypart_str_id("arm_l");
+        const auto right = bodypart_str_id("arm_r");
+        you.recalc_hp();
+        you.set_part_hp_cur(left, 46);
+        you.set_part_hp_cur(right, 57);
+        you.get_part(left).set_damage_bandaged(38);
+        you.get_part(right).set_damage_disinfected(27);
+        you.add_effect(efftype_id("bandaged"), 6_hours, left);
+        you.add_effect(efftype_id("disinfected"), 6_hours, right);
+        you.add_effect(efftype_id("bite"), 5_turns, left);
+        REQUIRE_FALSE(you.wield(item::spawn("pockknife")));
+        REQUIRE_FALSE(you.wear_item(item::spawn("backpack"), false));
+        you.i_add(item::spawn("rock"));
+        const auto check_survivor = [&](const char* stage) {
+            INFO(stage);
+            CHECK(you.primary_weapon().typeId() == itype_id("pockknife"));
+            CHECK(you.is_wearing(itype_id("backpack")));
+            CHECK(player_has_item_of_type("rock"));
+            CHECK(you.get_part_hp_cur(left) == 46);
+            CHECK(you.get_part_hp_max(left) == 84);
+            CHECK(you.get_part_hp_cur(right) == 57);
+            CHECK(you.get_part_hp_max(right) == 84);
+            CHECK(you.get_part(left).get_damage_bandaged() == 38);
+            CHECK(you.get_part(right).get_damage_disinfected() == 27);
+            CHECK(you.has_effect(efftype_id("bandaged"), left));
+            CHECK(you.has_effect(efftype_id("disinfected"), right));
+            CHECK(you.has_effect(efftype_id("bite"), left));
+        };
+        check_survivor("original");
+        see_own_land();
+        REQUIRE(g->save(false));
+        save_and_quit();
+        use_menu(menu_action::template_of, *destination.before, name);
+        world_generator->set_active_world(&destination.info);
+        g->setup(false);
+        finish_preset(name, check_survivor);
+        REQUIRE(((*g).*menu_member(menu_start_game{}))());
+        check_survivor("start game");
+        REQUIRE(g->save(false));
+        const auto saved = save_t::from_save_id(you.get_save_id());
+        g->setup(false);
+        REQUIRE(g->load(saved));
+        check_survivor("reload");
+    };
+    CHECK(passes_in_own_process(transfer));
 }
 
 } // namespace

@@ -127,8 +127,10 @@ auto ask(avatar& who, points_left& points, const json& act) -> std::expected<voi
     });
     auto next = is_new ? points_left{} : points;
     who.read_template(reader, next);
-    who.set_body();
-    if (next.limit != points_left::TRANSFER) { who.recalc_hp(); }
+    if (next.limit != points_left::TRANSFER) {
+        who.set_body();
+        who.recalc_hp();
+    }
     tell_mods(who, before);
     points = next;
     restore.cancel();
