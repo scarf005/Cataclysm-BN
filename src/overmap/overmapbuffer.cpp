@@ -41,6 +41,7 @@
 #include "simple_pathfinding.h"
 #include "thread_pool.h"
 #include "translations.h"
+#include "travel_score.h"
 #include "utils/batch_turns.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
@@ -852,23 +853,25 @@ static auto is_ramp(const tripoint_abs_omt& omt_pos, overmapbuffer& omb) -> bool
         || is_ot_match("bridgehead_ramp", oter, ot_match_type::type);
 }
 
+auto travel_score::operator()(const tripoint_abs_omt& pos) const -> pf::omt_score {
+    const auto terrain = pos == start ? 0 : get_terrain_cost(pos, params, overmaps);
+    if (terrain < 0) { return pf::omt_score::rejected; }
+    // A walker can deliberately choose an extra as the destination.
+    const auto extra =
+        pos == start || pos == destination ? 0 : get_extra_cost(pos, params, overmaps);
+    if (extra < 0) { return pf::omt_score::rejected; }
+    return pf::omt_score(terrain + extra, is_ramp(pos, overmaps));
+}
+
 auto overmapbuffer::get_travel_path(
     const tripoint_abs_omt& src, const tripoint_abs_omt& dest, overmap_path_params params)
     -> std::vector<tripoint_abs_omt> {
     if (src == overmap::invalid_tripoint || dest == overmap::invalid_tripoint) { return {}; }
 
-    const pf::omt_scoring_fn estimate = [&](tripoint_abs_omt pos) {
-        const int terrain_cost = pos == src ? 0 : get_terrain_cost(pos, params, *this);
-        if (terrain_cost < 0) { return pf::omt_score::rejected; }
-        // Destination has no cost so the player can still deliberately travel onto an extra
-        const auto extra_cost = pos == src || pos == dest ? 0 : get_extra_cost(pos, params, *this);
-        if (extra_cost < 0) { return pf::omt_score::rejected; }
-        return pf::omt_score(terrain_cost + extra_cost, is_ramp(pos, *this));
-    };
-
-    constexpr int radius = 4 * OMAPX; // radius of search in OMTs = 4 overmaps
+    const auto estimate =
+        travel_score{.overmaps = *this, .params = params, .start = src, .destination = dest};
     const pf::simple_path<tripoint_abs_omt> path =
-        pf::find_overmap_path(src, dest, radius, estimate);
+        pf::find_overmap_path(src, dest, travel_score::radius, estimate);
     return path.points;
 }
 

@@ -45,11 +45,13 @@
 #    include "overmap/discovery.h"
 #    include "overmap/exploration.h"
 #    include "overmap/overmap.h"
+#    include "overmap/overmap_notes.h"
 #    include "overmap/overmap_place.h"
 #    include "overmap/overmap_special.h"
 #    include "overmap/overmap_walk.h"
 #    include "overmap/overmapbuffer.h"
 #    include "overmap/overmapbuffer_registry.h"
+#    include "overmap/simple_pathfinding.h"
 #    include "rot.h"
 #    include "scenario.h"
 #    include "state_helpers.h"
@@ -1425,169 +1427,265 @@ TEST_CASE("the server decides what is seen of the overmap", "[calculation][overm
     }
 }
 
-/// The server chooses the way of a walker only over open fields, where the straight way is the one
-/// that the game finds too. The request must hold every square that could make another way as
-/// cheap, a wrong answer must not become a way, and any other square must keep the search in the
-/// game without a request. The start is no field, because leaving it costs nothing.
-TEST_CASE("the server chooses a straight walk over fields", "[calculation][overmap]") {
+/// Search only the costs the client sent. An unresolved neighbor must defer the decision to the
+/// game.
+auto walking_answer(const json& params) -> json {
+    const auto point_of = [](const json& p) {
+        return tripoint_abs_omt(p.at(0).get<int>(), p.at(1).get<int>(), p.at(2).get<int>());
+    };
+    const auto start = point_of(params.at("start"));
+    const auto dest = point_of(params.at("destination"));
+    const auto& area = params.at("area");
+    const auto width = area.at("width").get<int>();
+    const auto& squares = area.at("squares").get_ref<const std::string&>();
+    const auto& costs = area.at("costs");
+    const auto west = area.at("west").get<int>();
+    const auto north = area.at("north").get<int>();
+    if (width <= 0 || squares.size() > 65536 || squares.size() % width != 0
+        || costs.size() != squares.size()) {
+        return {{"status", "invalid area"}};
+    }
+    const auto origin = (start.y() - north) * width + start.x() - west;
+    for (auto i = 0; i < std::ssize(squares); ++i) {
+        if ((costs.at(i).get<int>() > 0) != (i != origin && squares[i] == '.')) {
+            return {{"status", "invalid cost"}};
+        }
+    }
+    auto unresolved = false;
+    const auto score = [&](const tripoint_abs_omt& p) {
+        const auto x = p.x() - west;
+        const auto y = p.y() - north;
+        const auto i = y * width + x;
+        if (x < 0 || x >= width || y < 0 || i >= std::ssize(squares) || squares[i] == '!') {
+            unresolved = true;
+            return pf::omt_score::rejected;
+        }
+        return squares[i] == '.' ? pf::omt_score(costs.at(i).get<int>()) : pf::omt_score::rejected;
+    };
+    const auto path = pf::find_overmap_path(start, dest, 4 * OMAPX, score);
+    if (unresolved) { return {{"status", "unsupported"}}; }
+    if (path.points.empty()) { return {{"status", "clear"}}; }
+    auto route = json::array();
+    for (const auto& p : path.points) { route.push_back({p.x(), p.y(), p.z()}); }
+    return {{"status", "selected"}, {"route", route}, {"confirm", route == params.at("previous")}};
+}
+
+/// Compare a search of the serialized area with the engine's search of the same overmap. Check
+/// individual costs too, since two different costs can lead to the same choice.
+TEST_CASE("the server chooses weighted walks on the overmap", "[calculation][overmap]") {
     clear_all_state();
     auto& overmaps = get_overmapbuffer(dimension_id());
     const auto start = tripoint_abs_omt(OMAPX / 2, OMAPY / 2, 0);
-    // The longest way with its margin, to each side.
-    const auto area = points_in_radius(start, 12);
-    auto old_terrain = std::vector<oter_id>{};
-    auto old_seen = std::vector<bool>{};
-    auto old_extras = std::vector<string_id<map_extra>>{};
-    for (const auto& p : area) {
-        old_terrain.push_back(overmaps.ter(p));
-        old_seen.push_back(overmaps.seen(p));
-        old_extras.push_back(overmaps.extra(p));
+    auto& ground = overmaps.get_om_global(start).om->notes_copy().layers[OVERMAP_DEPTH];
+    const auto restore = std::make_unique<restore_on_out_of_scope<map_layer>>(ground);
+    ground.notes.clear();
+    ground.extras.clear();
+    for (const auto& p : points_in_radius(start, 24)) {
+        ground.visible[p.x()][p.y()] = true;
+        ground.path[p.x()][p.y()] = false;
         overmaps.ter_set(p, oter_id("field"));
-        if (overmaps.has_extra(p)) { overmaps.delete_extra(p); }
     }
-    {
-        auto shown = overmap_notes::discovery(overmaps);
-        for (const auto& p : area) { shown.mark(p, true); }
-    }
-    const auto cleanup = on_out_of_scope([&] {
-        auto restored = overmap_notes::discovery(overmaps);
-        auto i = size_t{0};
-        for (const auto& p : area) {
-            restored.mark(p, old_seen[i]);
-            overmaps.ter_set(p, old_terrain[i]);
-            if (!old_extras[i].is_null()) { overmaps.add_extra(p, old_extras[i]); }
-            ++i;
-        }
-        restored.commit();
-    });
-    overmaps.ter_set(start, oter_id("forest"));
+    // Even an unseen, impassable start can be left.
+    ground.visible[start.x()][start.y()] = false;
+    overmaps.ter_set(start, oter_id("empty_rock"));
     open_world();
 
     const auto at = [&](const int x, const int y) { return json{start.x() + x, start.y() + y, 0}; };
-    const auto east = start + point(3, 0);
-    const auto route = json{at(3, 0), at(2, 0), at(1, 0), at(0, 0)};
-    const auto way =
-        std::vector<tripoint_abs_omt>{east, start + point(2, 0), start + point(1, 0), start};
-    auto answer = json{{"status", "selected"}, {"route", route}, {"confirm", false}};
-    auto asked = std::vector<json>{};
-    // An answer about an extra holds all extras of the level, so begin with those outside the area.
-    auto extras = json::array();
-    for (auto y = 0; y < OMAPY; ++y) {
-        for (auto x = 0; x < OMAPX; ++x) {
-            const auto p = tripoint_abs_omt(x, y, 0);
-            if (overmaps.has_extra(p)) { extras.push_back({x, y, overmaps.extra(p).str()}); }
-        }
-    }
-    const auto server = scripted_server([&](const json& request) {
-        if (request.at("method") == "notes.extra") {
-            const auto& params = request.at("params");
-            const auto& at = params.at("at");
-            std::erase_if(extras.get_ref<json::array_t&>(), [&](const json& extra) {
-                return extra.at(0) == at.at(0) && extra.at(1) == at.at(1);
-            });
-            if (!params.at("id").is_null()) {
-                extras.push_back({at.at(0), at.at(1), params.at("id")});
-            }
-            auto result = json::object();
-            result["extras"] = extras;
-            return line_of(request, {{"result", result}});
-        }
-        CHECK(request.at("method") == "overmap.walk/1");
-        asked.push_back(request.at("params"));
-        return line_of(request, {{"result", answer}});
-    });
+    const auto east = start + point(4, 0);
+    const auto middle = start + point(2, 0);
     auto previous = std::vector<tripoint_abs_omt>{};
+    auto swimming = false;
+    auto reply = std::optional<json>{};
+    auto asked = std::vector<json>{};
+    const auto server = scripted_server([&](const json& request) {
+        if (is_for_world(request)) { return line_of(request, no_overmap); }
+        asked.push_back(request);
+        return line_of(request, {{"result", reply ? *reply : walking_answer(request.at("params"))}});
+    });
     const auto walk_to = [&](const tripoint_abs_omt& destination) {
-        return overmap_walk::
-            ask(overmaps, {.start = start, .destination = destination, .previous = previous});
+        const auto params = overmap_walk::params_for(overmaps.ter_existing(destination), swimming);
+        return overmap_walk::ask(
+            overmaps,
+            {.start = start, .destination = destination, .previous = previous, .params = params});
     };
-
-    SECTION("a right answer, which is the way of the game") {
-        CHECK(walk_to(east) == way);
-        CHECK(way == overmaps.get_travel_path(start, east, overmap_path_params::for_player()));
-        REQUIRE(asked.size() == 1);
-        CHECK(
-            asked[0]
-            == json{
-                {"start", at(0, 0)},
-                {"destination", at(3, 0)},
-                {"previous", json::array()},
-                {"area",
-                 {{"west", start.x()},
-                  {"north", start.y() - 1},
-                  {"width", 4},
-                  {"squares", "....!......."}}}});
-        previous = way;
-        answer["confirm"] = true;
-        CHECK(walk_to(east) == way);
-        CHECK(asked.at(1).at("previous") == route);
+    const auto compare = [&](const tripoint_abs_omt& destination) {
+        const auto count = asked.size();
+        const auto actual = walk_to(destination);
+        REQUIRE(asked.size() == count + 1);
+        CHECK(asked.back().at("method") == "overmap.walk/1");
+        const auto& input = asked.back().at("params");
+        CHECK(input.at("start") == at(0, 0));
+        CHECK(input.at("destination") == json{destination.x(), destination.y(), 0});
+        auto sent_previous = json::array();
+        for (const auto& p : previous) { sent_previous.push_back({p.x(), p.y(), p.z()}); }
+        CHECK(input.at("previous") == sent_previous);
+        const auto params = overmap_walk::params_for(overmaps.ter_existing(destination), swimming);
+        const auto expected = overmaps.get_travel_path(start, destination, params);
+        REQUIRE(actual.has_value());
+        CHECK(*actual == expected);
+        return expected;
+    };
+    const auto square = [&](const tripoint_abs_omt& p) {
+        const auto& area = asked.back().at("params").at("area");
+        const auto i =
+            (p.y() - area.at("north").get<int>()) * area.at("width").get<int>() + p.x()
+            - area.at("west").get<int>();
+        return json{area.at("squares").get_ref<const std::string&>().substr(i, 1),
+                    area.at("costs").at(i)};
+    };
+    SECTION("one through eight steps in all four directions") {
+        for (const auto dir : {point(1, 0), point(-1, 0), point(0, 1), point(0, -1)}) {
+            for (auto length = 1; length <= 8; ++length) {
+                CAPTURE(dir, length);
+                const auto route = compare(start + dir * length);
+                REQUIRE(std::ssize(route) == length + 1);
+                CHECK(square(start) == json{".", 0});
+                CHECK(square(route.front()) == json{".", 15});
+            }
+        }
     }
-    SECTION("a long way needs more room") {
-        answer = {{"status", "unsupported"}};
-        CHECK_FALSE(walk_to(start + point(0, -8)));
-        REQUIRE(asked.size() == 1);
-        const auto& sent = asked[0].at("area");
-        CHECK(sent.at("west") == start.x() - 4);
-        CHECK(sent.at("north") == start.y() - 11);
-        CHECK(sent.at("width") == 9);
-        CHECK(sent.at("squares").get<std::string>().size() == 9 * 15);
+    SECTION("a parallel road pays off from six steps onward") {
+        for (auto x = 0; x <= 8; ++x) {
+            overmaps.ter_set(start + point(x, -1), oter_id("road_ew"));
+            if (x < 3) { continue; }
+            CAPTURE(x);
+            const auto route = compare(start + point(x, 0));
+            CHECK(std::ssize(route) == x + (x < 6 ? 1 : 3));
+            previous = route;
+            CHECK(compare(start + point(x, 0)) == route);
+        }
     }
-    SECTION("a wrong answer") {
+    SECTION("a diagonal tie on roads turns south after the first eastward step") {
+        for (auto x = 0; x <= 2; ++x) {
+            for (auto y = 0; y <= 2; ++y) {
+                overmaps.ter_set(start + point(x, y), oter_id("road_ew"));
+            }
+        }
+        const auto dest = start + point(2, 2);
+        CHECK(compare(dest)
+              == std::vector<tripoint_abs_omt>{
+                  dest, start + point(2, 1), start + point(1, 1), start + point(1, 0), start});
+    }
+    SECTION("terrain and water allowance") {
+        for (const auto& [id, cost] : std::map<std::string, int>{
+                 {"forest", 30},
+                 {"forest_water", 100},
+                 {"shelter_west", 30},
+                 {"forest_trail_ew", 18},
+                 {"lake_shore", 20},
+                 {"bridge_north", 10},
+                 {"bridge_road_north", 10},
+                 {"river_center", 0},
+                 {"lake_surface", 0},
+                 {"bridge_under_north", 0}}) {
+            CAPTURE(id);
+            overmaps.ter_set(middle, oter_id(id));
+            compare(east);
+            CHECK(square(middle) == json{cost ? "." : "#", cost});
+        }
+        overmaps.ter_set(middle, oter_id("river_center"));
+        swimming = true;
+        compare(east);
+        CHECK(square(middle) == json{".", 100});
+        swimming = false;
+        for (const auto& [id, cost] : std::map<std::string, int>{
+                 {"lake_shore", 20}, {"lake_surface", 100}, {"river_center", 100}}) {
+            CAPTURE(id);
+            overmaps.ter_set(east, oter_id(id));
+            compare(east);
+            CHECK(square(middle) == json{".", 100});
+            CHECK(square(east) == json{".", cost});
+        }
+    }
+    SECTION("travel marks open rock and water but extras still apply") {
+        ground.path[middle.x()][middle.y()] = true;
+        for (const auto* id : {"empty_rock", "river_center", "forest"}) {
+            overmaps.ter_set(middle, oter_id(id));
+            compare(east);
+            CHECK(square(middle) == json{".", 10});
+        }
+        for (const auto& [id, cost] :
+             std::map<std::string, int>{{"mx_crater", 20}, {"mx_minefield", -1}}) {
+            CAPTURE(id);
+            const auto extra = string_id<map_extra>(id);
+            ground.extras =
+                {{.id = extra, .p = point_om_omt(middle.x(), middle.y())},
+                 {.id = extra, .p = point_om_omt(east.x(), east.y())}};
+            for (const auto marked : {false, true}) {
+                ground.path[middle.x()][middle.y()] = marked;
+                compare(east);
+                CHECK(square(middle)
+                      == json{cost < 0 ? "#" : ".", cost < 0 ? 0 : cost + (marked ? 10 : 30)});
+                CHECK(square(east) == json{".", 15});
+            }
+        }
+    }
+    SECTION("danger blocks intermediate squares and clears a dangerous destination") {
+        ground.notes.push_back(
+            {.text = "danger", .p = point_om_omt(middle.x(), middle.y()), .dangerous = true});
+        CHECK(compare(east).size() == 7);
+        CHECK(square(middle) == json{"#", 0});
+        CHECK(compare(middle).empty());
+        CHECK(square(middle) == json{"#", 0});
+    }
+    SECTION("blocked and undiscovered destinations clear an existing selection") {
+        previous = compare(east);
+        overmaps.ter_set(east, oter_id("empty_rock"));
+        CHECK(compare(east).empty());
+        CHECK(square(east) == json{"#", 0});
+        overmaps.ter_set(east, oter_id("field"));
+        ground.visible[east.x()][east.y()] = false;
+        CHECK(compare(east).empty());
+        CHECK(square(east) == json{"?", 0});
+    }
+    SECTION("an isolated start clears a passable destination") {
+        for (const auto dir : {point(1, 0), point(-1, 0), point(0, 1), point(0, -1)}) {
+            overmaps.ter_set(start + dir, oter_id("empty_rock"));
+        }
+        CHECK(compare(east).empty());
+        CHECK(square(east) == json{".", 15});
+    }
+    SECTION("unresolved ramps and ineligible requests stay local") {
+        CHECK_FALSE(walk_to(start));
+        CHECK_FALSE(walk_to(east + tripoint(0, 0, 1)));
+        CHECK_FALSE(walk_to(start + point(256, 256)));
+        overmaps.ter_set(start, oter_id("bridgehead_ground_north"));
+        CHECK_FALSE(walk_to(east));
+        CHECK(asked.empty());
+        overmaps.ter_set(start, oter_id("field"));
+        overmaps.ter_set(middle, oter_id("bridgehead_ground_north"));
+        CHECK_FALSE(walk_to(east));
+        REQUIRE(asked.size() == 1);
+        CHECK(square(middle) == json{"!", 0});
+    }
+    SECTION("malformed replies identify the calculation") {
+        const auto route = json{at(4, 0), at(3, 0), at(2, 0), at(1, 0), at(0, 0)};
         const auto wrong = std::vector<json>{
             nullptr,
-            {{"status", "clear"}},
             {{"status", "other"}},
             {{"status", "selected"}, {"route", json::array()}, {"confirm", false}},
             {{"status", "selected"}, {"route", route}},
             {{"status", "selected"}, {"route", route}, {"confirm", true}},
             {{"status", "selected"},
-             {"route", {at(0, 0), at(1, 0), at(2, 0), at(3, 0)}},
+             {"route", {at(3, 0), at(2, 0), at(1, 0), at(0, 0)}},
+             {"confirm", false}},
+            {{"status", "selected"}, {"route", {at(4, 0), at(3, 0)}}, {"confirm", false}},
+            {{"status", "selected"},
+             {"route", {at(4, 0), at(3, 1), at(2, 0), at(1, 0), at(0, 0)}},
              {"confirm", false}},
             {{"status", "selected"},
-             {"route", {at(3, 0), at(2, 1), at(1, 0), at(0, 0)}},
+             {"route", {at(4, 0), at(3, 0), at(1, 0), at(0, 0)}},
              {"confirm", false}},
-            {{"status", "selected"}, {"route", {at(3, 0), at(2, 0), at(0, 0)}}, {"confirm", false}},
+            {{"status", "selected"},
+             {"route", {at(4, 0), at(3, 0), {start.x() + 2, start.y(), 1}, at(1, 0), at(0, 0)}},
+             {"confirm", false}},
         };
         for (const auto& value : wrong) {
-            answer = value;
-            CAPTURE(answer.dump());
+            reply = value;
+            CAPTURE(value.dump());
             CHECK_THROWS_WITH(walk_to(east), Catch::Contains("overmap.walk/1"));
         }
         CHECK(asked.size() == wrong.size());
-    }
-    SECTION("other walks stay in the game") {
-        CHECK_FALSE(walk_to(start));
-        CHECK_FALSE(walk_to(start + point(2, 1)));
-        CHECK_FALSE(walk_to(start + point(9, 0)));
-        CHECK_FALSE(walk_to(east + tripoint(0, 0, 1)));
-        // On the way and beside it. A road there could be cheaper.
-        for (const auto& p : {start + point(1, 0), start + point(2, 1)}) {
-            for (const auto* const terrain : {"road_ew", "forest"}) {
-                overmaps.ter_set(p, oter_id(terrain));
-                CHECK_FALSE(walk_to(east));
-            }
-            overmaps.ter_set(p, oter_id("field"));
-            overmaps.set_seen(p, false);
-            CHECK_FALSE(walk_to(east));
-            overmaps.set_seen(p, true);
-            REQUIRE(overmaps.add_extra(p, string_id<map_extra>("mx_crater")));
-            CHECK_FALSE(walk_to(east));
-            overmaps.delete_extra(p);
-            REQUIRE_FALSE(overmaps.has_extra(p));
-        }
-        CHECK(asked.empty());
-        // As in the first-day world: a road behind the start, grass beside the way, and an extra at
-        // the destination, whose cost the game ignores.
-        overmaps.ter_set(start + point(-1, 0), oter_id("road_ew"));
-        REQUIRE(overmaps.add_extra(start + point(1, -1), string_id<map_extra>("mx_grass")));
-        REQUIRE(overmaps.add_extra(east, string_id<map_extra>("mx_crater")));
-        const auto clear = on_out_of_scope([&] {
-            overmaps.delete_extra(start + point(1, -1));
-            overmaps.delete_extra(east);
-        });
-        CHECK(way == overmaps.get_travel_path(start, east, overmap_path_params::for_player()));
-        CHECK(walk_to(east) == way);
-        CHECK(asked.size() == 1);
     }
 }
 

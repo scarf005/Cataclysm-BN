@@ -1096,7 +1096,7 @@ static void set_special_args(tripoint_abs_omt& curs) {
 
 static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
     -> std::vector<tripoint_abs_omt> {
-    if (!ACTIVE_OVERMAP_BUFFER.seen(dest)) { return {}; }
+    if (driving && !ACTIVE_OVERMAP_BUFFER.seen(dest)) { return {}; }
     const Character& player_character = get_player_character();
     map& here = get_map();
     const tripoint_abs_omt player_omt_pos = player_character.abs_omt_pos();
@@ -1127,12 +1127,9 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
             return {};
         }
     } else {
-        params = overmap_path_params::for_player();
-        const oter_id dest_ter = ACTIVE_OVERMAP_BUFFER.ter_existing(dest);
-        // already in water or going to a water tile
-        if (here.has_flag("SWIMMABLE", player_character.bub_pos()) || is_river_or_lake(dest_ter)) {
-            params.water_cost = 100;
-        }
+        params = overmap_walk::params_for(
+            ACTIVE_OVERMAP_BUFFER.ter_existing(dest),
+            here.has_flag("SWIMMABLE", player_character.bub_pos()));
     }
     // literal "edge" case: the vehicle may be in a different OMT than the player
     const tripoint_abs_omt start_omt_pos =
@@ -1141,7 +1138,10 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
     if (!driving) {
         auto way = overmap_walk::ask(
             ACTIVE_OVERMAP_BUFFER,
-            {.start = start_omt_pos, .destination = dest, .previous = player_character.omt_path});
+            {.start = start_omt_pos,
+             .destination = dest,
+             .previous = player_character.omt_path,
+             .params = params});
         if (way) { return *std::move(way); }
     }
     return ACTIVE_OVERMAP_BUFFER.get_travel_path(start_omt_pos, dest, params);
