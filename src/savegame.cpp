@@ -872,6 +872,7 @@ struct mongroup_bin_eq {
                a.radius == b.radius &&
                a.population == b.population &&
                a.target == b.target &&
+               a.nemesis_target == b.nemesis_target &&
                a.interest == b.interest &&
                a.dying == b.dying &&
                a.horde == b.horde &&
@@ -887,6 +888,7 @@ struct mongroup_hash {
         cata::hash_combine( ret, mg.radius );
         cata::hash_combine( ret, mg.population );
         cata::hash_combine( ret, mg.target );
+        cata::hash_combine( ret, mg.nemesis_target );
         cata::hash_combine( ret, mg.interest );
         cata::hash_combine( ret, mg.dying );
         cata::hash_combine( ret, mg.horde );
