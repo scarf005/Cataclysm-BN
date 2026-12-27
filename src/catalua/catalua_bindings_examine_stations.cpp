@@ -29,6 +29,7 @@
 #include "map/mapbuffer_registry.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "map/utils/map_functions.h"
 #include "map/utils/map_utils.h"
 #include "monster.h"
 #include "pickup.h"
@@ -132,14 +133,17 @@ auto fire_starters(Character& who, const tripoint_bub_ms& pos) -> std::vector<it
 }
 
 auto start_lockpick(Character& who, const sol::table& opts) -> void {
-    static constexpr auto known = std::to_array<std::string_view>({"pos", "duration", "fake_tool"});
+    static constexpr auto known = std::to_array<std::string_view>(
+        {"pos", "duration", "tool", "fake_tool"});
     cata::reject_unknown_options("gapi.start_lockpick", opts, known);
     tile_work::start_lockpick(
         who,
         {
             .pos = opts.get<tripoint_bub_ms>("pos"),
             .moves = to_moves<int>(opts.get<time_duration>("duration")),
-            .fake_tool = opts.get<itype_id>("fake_tool"),
+            .tool = opts.get_or("tool", static_cast<item*>(nullptr)),
+            .fake_tool =
+                opts.get<sol::optional<itype_id>>("fake_tool").value_or(itype_id::NULL_ID()),
         });
 }
 
@@ -299,7 +303,30 @@ auto reg_game_api_examine_stations(luna::userlib& lib) -> void {
     luna::set_fx(lib, "get_fire_starters", &fire_starters);
     DOC("Whether furniture, a vehicle door or terrain on a tile has a lock to pick.");
     luna::set_fx(lib, "has_pickable_lock", &tile_work::is_pickable);
-    DOC("Starts to pick a lock without a tool. Options: `pos`, `duration`, and `fake_tool`, the item type that stands in for the tool.");
+    DOC("Asks the avatar which lock to pick. Returns nil on cancellation or an invalid target.");
+    luna::set_fx(lib, "select_lock", [] { return to_sol(tile_work::select_lock(get_avatar())); });
+    DOC("Starts to cut a tile. Options: `type` (activity), `kind` (cut data), `pos` and `tool`.");
+    luna::set_fx(lib, "start_cut", [](Character& who, const sol::table& opts) {
+        static constexpr auto known = std::to_array<std::string_view>(
+            {"type", "kind", "pos", "tool"});
+        cata::reject_unknown_options("gapi.start_cut", opts, known);
+        tile_work::start_cut(
+            who,
+            {.type = opts.get<activity_id>("type"),
+             .kind = opts.get<std::string>("kind"),
+             .pos = opts.get<tripoint_bub_ms>("pos"),
+             .tool = opts.get<item&>("tool")});
+    });
+    DOC("Opens the mi-go cages connected to `pos` and replaces the nerve cluster with `result` in the character's dimension.");
+    luna::set_fx(lib, "remove_nerve_cages", [](Character& who, const sol::table& opts) {
+        static constexpr auto known = std::to_array<std::string_view>({"pos", "result"});
+        cata::reject_unknown_options("gapi.remove_nerve_cages", opts, known);
+        auto& buffer = who.get_mapbuffer();
+        const auto pos = who.abs_pos() + (opts.get<tripoint_bub_ms>("pos") - who.bub_pos());
+        map_funcs::migo_nerve_cage_removal(buffer, pos, false);
+        buffer.set_furn(pos, opts.get<furn_str_id>("result").id());
+    });
+    DOC("Starts to pick a lock. Options: `pos`, `duration`, and either `tool` or `fake_tool`, the item type that stands in for the tool.");
     luna::set_fx(lib, "start_lockpick", &start_lockpick);
     DOC("Lets the player pick up what lies on a tile.");
     luna::set_fx(lib, "pick_up_at", [](const tripoint_bub_ms& pos) { pickup::pick_up(pos, 0); });

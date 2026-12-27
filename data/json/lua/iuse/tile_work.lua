@@ -57,6 +57,108 @@ end
 
 local uses = {}
 
+---Furniture hides the terrain even when only the terrain could be cut.
+---@param pos TripointBubMs
+---@param kind string
+---@return { duration: TimeDuration }?
+local cut_data = function(pos, kind)
+  local furn = gapi.get_map():get_furn_at(pos):obj()
+  if not furn:str_id():is_null() then return furn:get_cut_data(kind) end
+  return ter_at(pos):get_cut_data(kind)
+end
+
+---@param params ItemUseParams
+---@param opts { kind: string, type: ActivityTypeId, self_messages: string[] }
+local cut = function(params, opts)
+  local user, tool = params.user, params.item
+  local torch = opts.kind == "oxytorch"
+  if (torch and user:is_npc()) or user:is_kept_by_riding() then return 0 end
+  if torch and not user:has_quality(QualityId.new("GLARE"), 2) then
+    user:tell({ kind = MsgType.info, text = locale.gettext("You need welding goggles to do that.") })
+    return 0
+  end
+  ---@param pos TripointBubMs
+  local can_cut = function(pos) return pos ~= user:get_pos_ms() and cut_data(pos, opts.kind) ~= nil end
+  local pos = gapi.choose_adjacent_highlight(
+    locale.gettext("Cut up metal where?"),
+    locale.gettext("There is no metal to cut up nearby."),
+    can_cut
+  )
+  if not pos then return 0 end
+  if pos == user:get_pos_ms() then
+    for _, text in ipairs(opts.self_messages) do
+      user:tell({ kind = MsgType.info, text = text })
+    end
+    return 0
+  end
+  local data = cut_data(pos, opts.kind)
+  if not data then
+    user:tell({ kind = MsgType.info, text = locale.gettext("You can't cut that.") })
+    return 0
+  end
+  if torch then
+    local fuel = tool:ammo_required() * data.duration:to_seconds()
+    if fuel > tool:ammo_remaining() then
+      local text = locale.gettext("Your %1$s doesn't have enough charges to cut this, %2$s required.")
+      user:tell({ kind = MsgType.bad, text = fill(text, tool:full_name(), fuel) })
+      return 0
+    end
+  end
+  gapi.start_cut(user, { type = opts.type, kind = opts.kind, pos = pos, tool = tool })
+  return 0
+end
+
+---@param params ItemUseParams
+uses.HACKSAW = function(params)
+  return cut(params, {
+    kind = "hacksaw",
+    type = ActivityTypeId.new("ACT_HACKSAW"),
+    self_messages = { locale.gettext("Why would you do that?"), locale.gettext("You're not even chained to a boiler.") },
+  })
+end
+
+---@param params ItemUseParams
+local boltcutters = function(params)
+  return cut(params, {
+    kind = "boltcut",
+    type = ActivityTypeId.new("ACT_BOLTCUTTING"),
+    self_messages = { locale.gettext("You neatly sever all of the veins and arteries in your body.  Oh wait, Never mind.") },
+  })
+end
+
+---@param params ItemUseParams
+local oxytorch = function(params)
+  return cut(params, {
+    kind = "oxytorch",
+    type = ActivityTypeId.new("ACT_OXYTORCH"),
+    self_messages = { locale.gettext("Yuck.  Acetylene gas smells weird.") },
+  })
+end
+
+---@param params ItemUseParams
+local pick_lock = function(params)
+  local user, tool, pos = params.user, params.item, params.pos
+  if user:is_npc() then return 0 end
+  if pos == user:get_pos_ms() then
+    local target = gapi.select_lock()
+    if not target then return 0 end
+    pos = target
+  end
+  if not gapi.has_pickable_lock(pos) then return 0 end
+  local seconds = 5
+  if not tool:has_flag(JsonFlagId.new("PERFECT_LOCKPICK")) then
+    local skill = user.dex_cur + user:get_skill_level(skill_mechanics)
+    seconds = math.max(10, (10 - tool:get_quality("LOCKPICK")) * 60 - skill * 23)
+  end
+  gapi.start_lockpick(user, { pos = pos, duration = TimeDuration.from_seconds(seconds), tool = tool })
+  return tool:charges_per_use()
+end
+
+-- These actions also run when an active item ticks. The hacksaw only runs on use.
+uses.BOLTCUTTERS = { use = boltcutters, on_tick = boltcutters }
+uses.OXYTORCH = { use = oxytorch, on_tick = oxytorch }
+uses.PICK_LOCK = { use = pick_lock, on_tick = pick_lock }
+
 ---@param pos TripointBubMs
 ---@return boolean
 local has_nails = function(pos) return not is_at_avatar(pos) and not ter_at(pos).nail_pull_result:is_null() end

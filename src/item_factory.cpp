@@ -1033,11 +1033,7 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "BOLTCUTTERS", &iuse::boltcutters );
     add_iuse( "CRAFT", &iuse::craft );
-    add_iuse( "HACKSAW", &iuse::hacksaw );
-    add_iuse( "OXYTORCH", &iuse::oxytorch );
-    add_iuse( "PICK_LOCK", &iuse::pick_lock );
 
     add_actor( std::make_unique<bandolier_actor>() );
     add_actor( std::make_unique<delayed_transform_iuse>() );

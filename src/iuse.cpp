@@ -7,7 +7,6 @@
 #include "active_tile_data_def.h"
 #include "activity_actor.h"
 #include "activity_actor_definitions.h"
-#include "activity/tile_work.h"
 #include "animation.h"
 #include "avatar.h"
 #include "bionics.h"
@@ -100,21 +99,15 @@
 #include <utility>
 #include <vector>
 
-static const auto ACT_BOLTCUTTING = activity_id( "ACT_BOLTCUTTING" );
 static const activity_id ACT_CHOP_PLANKS( "ACT_CHOP_PLANKS" );
 static const auto ACT_DIG = activity_id( "ACT_DIG" );
 static const auto ACT_DIG_CHANNEL = activity_id( "ACT_DIG_CHANNEL" );
-static const auto ACT_HACKSAW = activity_id( "ACT_HACKSAW" );
-static const auto ACT_OXYTORCH = activity_id( "ACT_OXYTORCH" );
 
 static const efftype_id effect_earphones( "earphones" );
 static const efftype_id effect_music( "music" );
 static const efftype_id effect_sleep( "sleep" );
 
-static const skill_id skill_mechanics( "mechanics" );
-
 static const quality_id qual_AXE( "AXE" );
-static const quality_id qual_LOCKPICK( "LOCKPICK" );
 
 void remove_radio_mod( item &it, player &p )
 {
@@ -188,41 +181,6 @@ int iuse::good_fishing_spot( const tripoint_bub_ms &pos )
 
 void act_vehicle_siphon( vehicle * ); // veh_interact.cpp
 
-int iuse::pick_lock( player *p, item *it, bool, const tripoint_bub_ms &pos )
-{
-    if( p->is_npc() ) {
-        return 0;
-    }
-    avatar &you = dynamic_cast<avatar &>( *p );
-
-    std::optional<tripoint_bub_ms> target;
-    // Prompt for a target lock to pick, or use the given tripoint
-    if( pos == you.bub_pos() ) {
-        target = tile_work::select_lock( you );
-    } else {
-        target = pos;
-    }
-    if( !target.has_value() || !tile_work::is_pickable( target.value() ) ) {
-        return 0;
-    }
-
-    int qual = it->get_quality( qual_LOCKPICK );
-
-    /** @EFFECT_DEX speeds up door lock picking */
-    /** @EFFECT_MECHANICS speeds up door lock picking */
-    int duration;
-    if( it->has_flag( flag_PERFECT_LOCKPICK ) ) {
-        duration = to_moves<int>( 5_seconds );
-    } else {
-        duration = std::max( to_moves<int>( 10_seconds ),
-                             to_moves<int>( 10_minutes - time_duration::from_minutes( qual ) ) -
-                             ( you.dex_cur + you.get_skill_level( skill_mechanics ) ) * 2300 );
-    }
-
-    tile_work::start_lockpick( you, { .pos = *target, .moves = duration, .tool = it } );
-    return it->type->charges_to_use();
-}
-
 static std::string get_music_description()
 {
     return SNIPPET.expand( SNIPPET.random_from_category( "<music_description>" ).value_or(
@@ -288,110 +246,6 @@ int iuse::chop_moves( Character &ch, item &tool )
     const int attr = tool.has_flag( flag_POWERED ) ? ch.dex_cur : ch.str_cur;
 
     return to_moves<int>( std::max( 10_minutes, time_duration::from_minutes( 60 - attr ) / quality ) );
-}
-
-namespace
-{
-
-struct cut_choice {
-    std::string_view kind;
-    /// What the user reads after choosing the own tile.
-    std::vector<std::string> self_messages;
-};
-
-/// Asks for a tile next to the user that the tool can cut.
-auto choose_cut_target( const player &p, const cut_choice &opts ) -> std::optional<tripoint_bub_ms>
-{
-    const auto can_cut = [&]( const tripoint_bub_ms & pos ) {
-        return pos != p.bub_pos() && tile_work::cut_data_at( pos, opts.kind ) != nullptr;
-    };
-    const auto pos = choose_adjacent_highlight( _( "Cut up metal where?" ),
-                     _( "There is no metal to cut up nearby." ), can_cut, false );
-    if( !pos || can_cut( *pos ) ) {
-        return pos;
-    }
-    if( *pos == p.bub_pos() ) {
-        for( const auto &text : opts.self_messages ) {
-            p.add_msg_if_player( m_info, text );
-        }
-    } else {
-        p.add_msg_if_player( m_info, _( "You can't cut that." ) );
-    }
-    return std::nullopt;
-}
-
-} // namespace
-
-int iuse::oxytorch( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_npc() ) {
-        // Long action
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-    static const quality_id GLARE( "GLARE" );
-    if( !p->has_quality( GLARE, 2 ) ) {
-        p->add_msg_if_player( m_info, _( "You need welding goggles to do that." ) );
-        return 0;
-    }
-
-    const auto pos = choose_cut_target( *p, {
-        .kind = "oxytorch", .self_messages = { _( "Yuck.  Acetylene gas smells weird." ) }
-    } );
-    if( !pos ) {
-        return 0;
-    }
-    const auto fuel_requirement = it->ammo_required() *
-                                  to_seconds<int>( tile_work::cut_data_at( *pos, "oxytorch" )->duration() );
-    if( fuel_requirement > it->ammo_remaining() ) {
-        p->add_msg_if_player( m_bad,
-                              _( "Your %1$s doesn't have enough charges to cut this, %2$s required." ), it->tname(),
-                              fuel_requirement );
-        return 0;
-    }
-
-    tile_work::start_cut( *p, { .type = ACT_OXYTORCH, .kind = "oxytorch", .pos = *pos, .tool = *it } );
-    return 0;
-}
-
-int iuse::hacksaw( player *p, item *it, bool t, const tripoint_bub_ms & )
-{
-    if( !p || t ) {
-        return 0;
-    }
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const auto pos = choose_cut_target( *p, {
-        .kind = "hacksaw",
-        .self_messages = { _( "Why would you do that?" ), _( "You're not even chained to a boiler." ) }
-    } );
-    if( pos ) {
-        tile_work::start_cut( *p, { .type = ACT_HACKSAW, .kind = "hacksaw", .pos = *pos, .tool = *it } );
-    }
-    return 0;
-}
-
-int iuse::boltcutters( player *p, item *it, bool, const tripoint_bub_ms & )
-{
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const auto pos = choose_cut_target( *p, {
-        .kind = "boltcut",
-        .self_messages = { _( "You neatly sever all of the veins and arteries in your body.  Oh wait, Never mind." ) }
-    } );
-    if( pos ) {
-        tile_work::start_cut( *p, { .type = ACT_BOLTCUTTING, .kind = "boltcut", .pos = *pos, .tool = *it } );
-    }
-    return 0;
 }
 
 int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix,

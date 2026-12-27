@@ -400,3 +400,18 @@ TEST_CASE("a power link changes at both ends", "[examine][grids]") {
     power_link::cut(far_end);
     CHECK_FALSE(power_link::find(far_end));
 }
+
+/// Only tearing the cluster open costs moves and releases the nearby resin cage.
+TEST_CASE("a nerve cluster opens cages after confirmation", "[examine][lua][tile_work]") {
+    clear_all_state();
+    auto& you = get_avatar();
+    const auto accept = GENERATE(false, true);
+    put_furn("test_f_nerve");
+    const auto cage = east_of_avatar() + point_east;
+    get_map().ter_set(cage, ter_id("t_wall_resin_cage"));
+    const auto before = you.get_moves();
+    examine(accept ? "Y" : "N");
+    CHECK(you.get_moves() == before - (accept ? 200 : 0));
+    CHECK((get_map().furn(east_of_avatar()) == furn_id("test_f_nerve")) == !accept);
+    CHECK(get_map().ter(cage) == ter_id(accept ? "t_floor_resin" : "t_wall_resin_cage"));
+}

@@ -26,11 +26,7 @@ namespace iuse
 /// Mutations that neither the start of the character nor a threshold holds in place.
 auto unlocked_mutations( const Character &who ) -> std::vector<trait_id>;
 // TOOLS
-int pick_lock( player *, item *, bool, const tripoint_bub_ms & );
 void cut_log_into_planks( player & );
-int oxytorch( player *, item *, bool, const tripoint_bub_ms & );
-int hacksaw( player *, item *, bool, const tripoint_bub_ms & );
-int boltcutters( player *, item *, bool, const tripoint_bub_ms & );
 int good_fishing_spot( const tripoint_bub_ms & );
 int craft( player *, item *, bool, const tripoint_bub_ms & );
 

@@ -199,6 +199,14 @@ end
 
 local examine = {}
 
+---@param params ExamineParams
+examine.migo_nerve_cluster = function(params)
+  if not gapi.query_yn(locale.gettext("This looks important.  Tear open nerve cluster?")) then return end
+  params.user:mod_moves(-200)
+  gapi.add_msg(locale.gettext("You grab hold of a sinewy tendril and wrench it loose!"))
+  gapi.remove_nerve_cages(params.user, { pos = params.pos, result = FurnId.new("f_alien_scar") })
+end
+
 examine.kiln_empty = start_oven(kiln)
 examine.kiln_full = empty_oven(kiln)
 examine.arcfurnace_empty = start_oven(arcfurnace)

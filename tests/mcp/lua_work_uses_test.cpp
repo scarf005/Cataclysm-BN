@@ -11,6 +11,7 @@
 #include "mcp/client_screen_support.h"
 #include "monster.h"
 #include "player_activity.h"
+#include "player_helpers.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
@@ -47,6 +48,11 @@ auto use(const use_options& opts) -> int {
     const auto used = opts.tool.type->invoke(get_avatar(), opts.tool, opts.pos, opts.name);
     game_client::memory::set_input_provider({});
     return used;
+}
+
+auto only_action(const item& tool) -> std::string {
+    REQUIRE(tool.type->use_methods.size() == 1);
+    return tool.type->use_methods.begin()->first;
 }
 
 } // namespace
@@ -135,4 +141,75 @@ TEST_CASE("only a trusted and skilled person tames with food", "[iuse][lua][pet]
     CHECK(food.charges == 1);
     feed("lN");
     CHECK(food.charges == 1);
+}
+
+/// Use the real target prompt to verify the selected tile, duration and tool. A body-part
+/// tool must stay on the activity even though ordinary activities omit pseudo tools.
+TEST_CASE("cutting keeps the tool that started the work", "[iuse][lua][tile_work]") {
+    auto& you = start_state();
+    const auto east = you.bub_pos() + point_east;
+    auto& here = get_map();
+    SECTION("body-part saw") {
+        auto& saw = give("test_body_saw");
+        here.ter_set(east, ter_id("test_t_hacksaw1"));
+        CHECK(use({.tool = saw, .name = only_action(saw), .keys = "l"}) == 0);
+        REQUIRE(you.has_activity(activity_id("ACT_HACKSAW")));
+        REQUIRE(you.activity->get_tools().size() == 1);
+        CHECK(&*you.activity->get_tools().front() == &saw);
+        CHECK(you.activity->moves_total == 60000);
+        CHECK(you.activity->placement == bub_to_abs(east));
+    }
+    SECTION("cutters choose furniture before terrain") {
+        auto& cutters = give("test_cutters");
+        here.ter_set(east, ter_id("test_t_boltcut1"));
+        here.furn_set(east, furn_id("test_f_boltcut2"));
+        CHECK(use({.tool = cutters, .name = only_action(cutters), .keys = "l"}) == 0);
+        REQUIRE(you.activity->placement == bub_to_abs(east));
+        CHECK(you.activity->moves_total == 500);
+        process_activity(you);
+        CHECK(here.furn(east) == furn_id("test_f_boltcut1"));
+    }
+    SECTION("torch checks both protection and fuel") {
+        auto& torch = give("test_oxytorch");
+        here.ter_set(east, ter_id("test_t_oxytorch1"));
+        const auto cut = [&] {
+            return use({.tool = torch, .name = only_action(torch), .keys = "l"});
+        };
+        torch.ammo_set(torch.ammo_default(), 40);
+        CHECK(cut() == 0);
+        CHECK(you.activity->is_null());
+        give("test_cutters");
+        torch.ammo_set(torch.ammo_default(), 39);
+        CHECK(cut() == 0);
+        CHECK(you.activity->is_null());
+        torch.ammo_set(torch.ammo_default(), 40);
+        CHECK(cut() == 0);
+        REQUIRE(you.activity->placement == bub_to_abs(east));
+        CHECK(you.activity->moves_total == 1000);
+        CHECK(torch.ammo_remaining() == 40);
+        process_activity(you);
+        CHECK(here.ter(east) != ter_id("test_t_oxytorch1"));
+    }
+}
+
+/// A lockpick can target a tile directly or ask for it. Only a perfect pick bypasses skill.
+TEST_CASE("picking a lock uses the actual pick", "[iuse][lua][tile_work]") {
+    auto& you = start_state();
+    auto& pick = give("test_lockpick_set");
+    const auto east = you.bub_pos() + point_east;
+    const auto perfect = GENERATE(false, true);
+    if (perfect) { pick.set_flag(flag_id("PERFECT_LOCKPICK")); }
+    get_map().ter_set(east, ter_id("test_t_locked_door"));
+    you.dex_cur = 8;
+    you.set_skill_level(skill_id("mechanics"), 1);
+    use({.tool = pick,
+         .name = only_action(pick),
+         .keys = "l",
+         .pos = perfect ? east : you.bub_pos()});
+    REQUIRE(you.has_activity(activity_id("ACT_LOCKPICK")));
+    CHECK(you.activity->moves_total == (perfect ? 500 : 21300));
+    CHECK(you.activity->placement == bub_to_abs(east));
+    REQUIRE(you.activity->get_tools().size() == 1);
+    CHECK(&*you.activity->get_tools().front() == &pick);
+    CHECK(you.activity->str_values.empty());
 }

@@ -71,11 +71,8 @@
 #include "map/field_type.h"
 #include "map/map.h"
 #include "map/map_selector.h"
-#include "map/mapbuffer.h"
-#include "map/mapbuffer_registry.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
-#include "map/utils/map_functions.h"
 #include "map_iterator.h"
 #include "item/material.h"
 #include "messages.h"
@@ -900,18 +897,6 @@ void iexamine::portal( player &p, const tripoint_bub_ms &examp )
     }
 }
 
-void iexamine::migo_nerve_cluster( player &p, const tripoint_bub_ms &examp )
-{
-    if( query_yn( _( "This looks important.  Tear open nerve cluster?" ) ) ) {
-        auto &buffer = p.get_mapbuffer();
-        const auto pos = p.abs_pos() + ( examp - p.bub_pos() );
-        p.mod_moves( -200 );
-        add_msg( _( "You grab hold of a sinewy tendril and wrench it loose!" ) );
-        map_funcs::migo_nerve_cage_removal( buffer, pos, false );
-        buffer.set_furn( pos, furn_id( "f_alien_scar" ) );
-    }
-}
-
 auto iexamine::has_action( const map_data_common_t &tile, const std::string &name ) -> bool
 {
     // Every action written in Lua shares one C++ function, so its own name tells them apart.
@@ -939,7 +924,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
             { "autoclave_empty", &iexamine::autoclave_empty },
             { "workbench", &iexamine::workbench },
             { "portal", &iexamine::portal },
-            { "migo_nerve_cluster", &iexamine::migo_nerve_cluster },
             { "enchanter", &iexamine::enchanter },
         }
     };

@@ -28,7 +28,6 @@ auto lua_examine( player &p, const tripoint_bub_ms &examp ) -> void;
 void autoclave_empty( player &p, const tripoint_bub_ms & );
 void use_furn_fake_item( player &p, const tripoint_bub_ms &examp );
 void workbench( player &p, const tripoint_bub_ms &examp );
-void migo_nerve_cluster( player &p, const tripoint_bub_ms &examp );
 void enchanter( player &p, const tripoint_bub_ms &pos );
 
 detached_ptr<item> pour_into_keg( const tripoint_bub_ms &pos, detached_ptr<item> &&liquid );
