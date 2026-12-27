@@ -542,6 +542,7 @@ TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][
     const auto old_id = u.get_save_id();
     const auto cleanup = on_out_of_scope([&]() {
         u.set_save_id(old_id);
+        u.clear_map_memory();
         clear_all_state();
     });
     auto& here = get_map();
@@ -562,6 +563,9 @@ TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][
     REQUIRE(travel.destination.is_valid());
     REQUIRE(g->get_active_world()->info->world_save_format != save_format::V1);
     REQUIRE(g->get_current_dimension_id() == dimension_id());
+    // An empty map memory writes no player file, so the long save id would go unused.
+    u.memorize_symbol(start, 7);
+    REQUIRE(u.get_memorized_symbol(start) == 7);
     u.set_save_id(std::string(250, 'x'));
     CHECK(travel.use(u, *device, false, seat) == 0);
 

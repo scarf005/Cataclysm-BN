@@ -1,5 +1,6 @@
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "game/bodypart.h"
 #include "item.h"
@@ -102,6 +103,7 @@ TEST_CASE("chalk writes on the ground", "[iuse][lua][lua_mark]") {
     auto& you = start_state();
     auto& chalk = give(you, "test_mark_chalk");
     const auto east = you.bub_pos() + tripoint(1, 0, 0);
+    const auto cleanup = on_out_of_scope([east] { get_map().delete_graffiti(east); });
     CHECK(use({.who = you, .it = chalk, .name = "inscribe"}) == 0);
     CHECK(use({.who = you, .it = chalk, .name = "inscribe", .answers = {act("RIGHT")}}) == 0);
     CHECK_FALSE(get_map().has_graffiti_at(east));

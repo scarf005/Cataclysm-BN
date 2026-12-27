@@ -26,6 +26,7 @@
 #include "engine_client/tile_description.h"
 #include "engine_client/tile_parts.h"
 #include "faction.h"
+#include "fresh_world.h"
 #include "game.h"
 #include "game/gamemode.h"
 #include "game/last_words.h"
@@ -2747,6 +2748,8 @@ TEST_CASE(
 TEST_CASE(
     "a client that looks away gets a talk saved but nothing twice",
     "[client][interaction][mcp][engine_client_contract][save]") {
+    // Menu tests inherit both the save files and the list of characters in the active world.
+    const auto world = format_world(save_format::V2_COMPRESSED_SQLITE3);
     const auto guard = screen_guard{};
     const auto fixture = pickup_fixture_guard(false);
     g->clear_failed_load_save_block();

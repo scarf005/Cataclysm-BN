@@ -249,12 +249,13 @@ auto fake_weather(const json& request) -> std::string {
 TEST_CASE("a reroll with fewer tabs stays on overview", "[new_character][creation_choices]") {
     using namespace client_screen_test;
     clear_all_state();
+    // Restore the name before clearing the map. Without a save id the name owns the notes.
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
     auto& you = get_avatar();
     const auto restore = restore_on_out_of_scope<const scenario*>(g->scen);
     const auto restore_name = restore_on_out_of_scope<std::string>(you.name);
     const auto restore_prof = restore_on_out_of_scope<profession_id>(you.prof);
     const auto restore_male = restore_on_out_of_scope<bool>(you.male);
-    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
     // The definition cache outlives the scripted connection. Register on the real server first.
     auto points = points_left{};
     REQUIRE(creation::change(you, points, "custom"));
