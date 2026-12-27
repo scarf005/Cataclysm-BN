@@ -143,3 +143,14 @@ TEST_CASE("records end with a failed start and with the character", "[records_st
     REQUIRE(records_store::open());
     CHECK(on_server() == nothing);
 }
+
+/// Opening the records sends all three files in one reply. Use the real channel above its usual
+/// 4 MiB limit and check the entire log without printing it on failure.
+TEST_CASE("records open returns a large memorial log", "[records_store][calculation]") {
+    const auto fixture = new_records();
+    const auto log = std::string(4 * 1024 * 1024 + 1, 'x');
+    REQUIRE(records_store::open());
+    records_store::set({.log = log});
+    const auto reply = on_server();
+    CHECK((reply.at("log") == log));
+}

@@ -77,7 +77,7 @@ auto longest_answer(const std::string& name) -> size_t {
     if (name == "notes.read") { return size_t{24} * 1024 * 1024; }
     constexpr auto families = std::array{"records.", "scores.", "kills.", "diary."};
     const auto is_long =
-        name == "overmap.generate/1" || name == "mapgen.generate/1"
+        name == "overmap.generate/1" || name == "mapgen.generate/1" || name == "records_store.open"
         || std::ranges::any_of(families, [&](const auto* const family) {
                return name.starts_with(family);
            });
