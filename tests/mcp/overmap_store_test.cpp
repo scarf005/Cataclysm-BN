@@ -400,6 +400,37 @@ TEST_CASE("an unread broken overmap keeps a horde out", "[overmap][overmap_store
     CHECK(waiting.at(0).at(0).at("population") == 7);
 }
 
+/// Even identical hordes on the same square can react differently to one sound. Match each
+/// borrowed group to the corresponding roll in the server's bin, including an unchanged first one.
+TEST_CASE("a signal can turn only the second identical horde", "[overmap][overmap_store][horde]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto at = project_combine(world.home, tripoint_om_sm(100, 100, 0));
+    const auto far = at + point(50, 0);
+    const auto noise = at + point(3, 0);
+    const auto horde = make_horde({.at = at, .target = far});
+    REQUIRE(buffer.create_horde(horde) != nullptr);
+    REQUIRE(buffer.create_horde(horde) != nullptr);
+    for (auto seed = 1; seed <= 64; ++seed) {
+        const auto groups = buffer.groups_at(at);
+        REQUIRE(groups.size() == 2);
+        for (auto* const group : groups) {
+            group->interest = 100;
+            group->target = far;
+        }
+        rng_set_engine_seed(seed);
+        buffer.signal_hordes(noise, 6);
+        const auto bins = server_groups(world.home);
+        if (bins.size() == 2 && bins.at(0).at(0).at("interest") == 100) {
+            REQUIRE(buffer.groups_at(at) == groups);
+            CHECK(groups[0]->target == far);
+            CHECK(groups[1]->target == noise);
+            return;
+        }
+    }
+    FAIL("no signal reached just the second horde");
+}
+
 /// A noise gives a horde a new target and interest. A nemesis and a group that is no horde stay as
 /// they are.
 TEST_CASE("the store lets hordes hear a signal", "[overmap][overmap_store][horde][save]") {
@@ -409,14 +440,23 @@ TEST_CASE("the store lets hordes hear a signal", "[overmap][overmap_store][horde
     const auto far = at + point(50, 0);
     auto horde = make_horde({.at = at, .target = far});
     horde.interest = 15;
-    REQUIRE(buffer.create_horde(horde) != nullptr);
+    horde.monsters.emplace_back(mtype_id("mon_zombie"), tripoint_bub_ms::zero());
+    const auto* const listener = buffer.create_horde(horde);
+    REQUIRE(listener != nullptr);
+    const auto* const member = &listener->monsters.front();
     REQUIRE(buffer.create_horde(make_horde({.at = at, .target = far, .behaviour = "nemesis"}))
             != nullptr);
     auto resident = make_horde({.at = at, .target = far});
     resident.horde = false;
     REQUIRE(buffer.create_horde(resident) != nullptr);
     const auto noise = at + point(3, 0);
+    // A script can still hold these groups after it signals them.
+    const auto before = buffer.groups_at(at);
     buffer.signal_hordes(noise, 6);
+    const auto after = buffer.groups_at(at);
+    REQUIRE(std::ranges::is_permutation(before, after));
+    REQUIRE(listener->monsters.size() == 1);
+    CHECK(&listener->monsters.front() == member);
 
     const auto check = [&] {
         const auto groups = buffer.groups_at(at);

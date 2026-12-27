@@ -146,12 +146,14 @@ struct group_access {
         om.replace_groups(input);
         om.groups_dirty = false;
     }
+    static auto at(overmap& om, const tripoint_abs_sm& pos) {
+        return om.zg.equal_range(project_remain<coords::om>(pos).remainder_tripoint);
+    }
     /// Offer the groups at `at` to `change` until it takes one.
     static auto edit(
         overmap& om, const tripoint_abs_sm& at, const std::function<auto(mongroup&)->bool>& change)
         -> void {
-        const auto local = project_remain<coords::om>(at).remainder_tripoint;
-        const auto [first, last] = om.zg.equal_range(local);
+        const auto [first, last] = group_access::at(om, at);
         for (auto it = first; it != last; ++it) {
             if (it->second.abs_pos == at && change(it->second)) {
                 om.groups_dirty = true;
@@ -632,7 +634,52 @@ auto change_groups(const std::vector<overmap*>& maps, const change& wanted)
     if (!batch.taking_part().empty()) {
         auto params = batch.params();
         params.update(wanted.params);
-        batch.refresh(ask(wanted.method, params));
+        // Scripts can keep references to groups and their monsters across a
+        // signal. Match the old values before writing any new targets.
+        const auto answer = ask(wanted.method, params);
+        struct target_edit {
+            tripoint_abs_sm target;
+            tripoint_abs_sm nemesis_target;
+            int interest;
+        };
+        auto edits = std::map<mongroup*, target_edit>{};
+        try {
+            for (const auto& edit : answer.at("targets")) {
+                auto* const om = batch.find(edit.at("overmap"));
+                if (!om) { throw std::runtime_error("unknown overmap in target change"); }
+                const auto pos = position(edit.at("at"));
+                const auto before = written(read_group(edit.at("before")));
+                const auto [first, last] = group_access::at(*om, pos);
+                auto occurrence = edit.at("occurrence").get<size_t>();
+                const auto found = std::find_if(first, last, [&](const auto& entry) {
+                    const auto& live = entry.second;
+                    if (live.abs_pos != pos) { return false; }
+                    auto saved = written(live);
+                    saved.erase("abs_pos");
+                    if (saved != before) { return false; }
+                    if (occurrence == 0) { return true; }
+                    --occurrence;
+                    return false;
+                });
+                if (found == last || edits.contains(&found->second)) {
+                    throw std::runtime_error("missing or repeated group in target change");
+                }
+                edits.emplace(
+                    &found->second,
+                    target_edit{.target = position(edit.at("target")),
+                                .nemesis_target = position(edit.at("nemesis_target")),
+                                .interest = edit.at("interest").get<int>()});
+                group_access::invalidate(*om);
+            }
+        } catch (...) {
+            for (auto* const om : batch.taking_part()) { group_access::invalidate(*om); }
+            throw;
+        }
+        for (const auto& [group, edit] : edits) {
+            group->target = edit.target;
+            group->nemesis_target = edit.nemesis_target;
+            group->interest = edit.interest;
+        }
     }
     return batch.left();
 }
