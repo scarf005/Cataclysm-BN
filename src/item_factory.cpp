@@ -1046,8 +1046,6 @@ void Item_factory::init()
     add_actor( std::make_unique<iuse_transform>() );
     add_actor( std::make_unique<place_monster_iuse>() );
     add_actor( std::make_unique<multicooker_iuse>() );
-    add_actor( std::make_unique<iuse_flowerpot_plant>() );
-    add_actor( std::make_unique<iuse_flowerpot_collect>() );
     add_actor( std::make_unique<iuse_dimension_travel>() );
     add_actor( std::make_unique<iuse_pocket_dimension>() );
     add_actor( std::make_unique<iuse_paint_stuff>() );

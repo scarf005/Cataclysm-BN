@@ -1234,6 +1234,8 @@ void cata::detail::reg_time_types( sol::state &lua )
         luna::set_fx( ut, "to_hours", []( const time_duration & t ) -> int { return to_hours<int>( t ); } );
         luna::set_fx( ut, "to_days", []( const time_duration & t ) -> int { return to_days<int>( t ); } );
         luna::set_fx( ut, "to_weeks", []( const time_duration & t ) -> int { return to_weeks<int>( t ); } );
+        DOC( "An approximate duration, such as about an hour." );
+        luna::set_fx( ut, "to_approx_string", []( const time_duration & t ) -> std::string { return to_string_approx( t ); } );
         DOC( "The duration in its largest unit only, such as `5 hours`." );
         luna::set_fx( ut, "to_clipped_string", []( const time_duration & t ) -> std::string { return to_string_clipped( t ); } );
 

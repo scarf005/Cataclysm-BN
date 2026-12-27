@@ -4,6 +4,7 @@
 #include "active_tile_data_def.h"
 #include "activity/tile_work.h"
 #include "activity_actor_definitions.h"
+#include "activity_handlers.h"
 #include "avatar.h"
 #include "catalua/catalua_coord.h"
 #include "catalua/lua_items.h"
@@ -117,9 +118,10 @@ auto start_tile_activity(Character& who, const sol::table& opts) -> void {
     who.assign_activity(std::move(act));
 }
 
-auto choose_seed(const std::vector<item*>& seeds) -> sol::optional<itype_id> {
+auto choose_seed(const std::vector<item*>& seeds, sol::optional<int> minimum)
+    -> sol::optional<itype_id> {
     const auto entries = iexamine::get_seed_entries(seeds);
-    const auto chosen = iexamine::query_seed(entries);
+    const auto chosen = iexamine::query_seed(entries, minimum.value_or(1));
     if (chosen < 0 || chosen >= static_cast<int>(entries.size())) { return sol::nullopt; }
     return std::get<itype_id>(entries[chosen]);
 }
@@ -250,6 +252,18 @@ auto cata::detail::reg_character_tile_use(sol::usertype<Character>& ut) -> void 
         ut, "plant_seed", [](Character& c, const tripoint_bub_ms& pos, const itype_id& seed) {
             iexamine::plant_seed(*c.as_player(), pos, seed);
         });
+    DOC("Drops a harvest at the character's feet or in a vehicle there. Options: `seed` (ItypeId), `fruit_count` and `seed_count`.");
+    luna::set_fx(ut, "drop_harvest", [](Character& who, const sol::table& opts) {
+        static constexpr auto known = std::to_array<std::string_view>(
+            {"seed", "fruit_count", "seed_count"});
+        cata::reject_unknown_options("Character:drop_harvest", opts, known);
+        for (auto& part : iexamine::get_harvest_items(
+                 opts.get<itype_id>("seed").obj(), opts.get<int>("fruit_count"),
+                 opts.get<int>("seed_count"), true)) {
+            put_into_vehicle_or_drop(
+                who, item_drop_reason::deliberate, std::move(part), who.bub_pos());
+        }
+    });
     DOC("Harvests the grown crop on a tile, as its seed says.");
     luna::set_fx(ut, "harvest_crop", [](Character& c, const tripoint_bub_ms& pos) {
         iexamine::harvest_plant(*c.as_player(), pos);
@@ -273,7 +287,7 @@ auto cata::detail::reg_character_tile_use(sol::usertype<Character>& ut) -> void 
 auto cata::detail::reg_game_api_tile_use(luna::userlib& lib) -> void {
     DOC("A random number between two others, with fractions.");
     luna::set_fx(lib, "rng_float", sol::resolve<double(double, double)>(&rng_float));
-    DOC("Asks which of these seeds to use. Returns nil if the player chooses none.");
+    DOC("Asks which of these seeds to use. Requires at least `minimum` of a kind (default 1). Returns nil if the player chooses none.");
     luna::set_fx(lib, "choose_seed", &choose_seed);
     DOC("Whether plants can grow at a tile now.");
     luna::set_fx(lib, "is_warm_enough_to_plant", [](const tripoint_bub_ms& pos) -> bool {

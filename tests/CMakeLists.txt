@@ -38,7 +38,7 @@ if (BUILD_TESTING AND MCP)
         # Exercise the same Lua actions with both the real message log and the test log.
         mcp/fresh_world.cpp mcp/lua_use_support.cpp
         mcp/lua_examine_stations_test.cpp mcp/lua_examine_furniture_test.cpp
-        mcp/lua_work_uses_test.cpp
+        mcp/lua_work_uses_test.cpp mcp/lua_planter_test.cpp
         mcp/lua_autoclave_use_test.cpp mcp/lua_deployed_furniture_test.cpp mcp/lua_fish_trap_test.cpp
         mcp/lua_ma_manual_test.cpp mcp/lua_robot_target_test.cpp mcp/lua_smash_test.cpp
         ${CMAKE_SOURCE_DIR}/src/messages.cpp)

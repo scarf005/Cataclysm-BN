@@ -38,6 +38,7 @@
 #include "map/map.h"
 
 #include <ranges>
+#include <stdexcept>
 #include <vector>
 
 namespace
@@ -1418,6 +1419,14 @@ void reg_islot( sol::state &lua )
     {
         sol::usertype<UT_CLASS> ut = luna::new_usertype<UT_CLASS>( lua, luna::no_bases, luna::no_constructor );
 
+        DOC( "Time from planting to harvest at the given growth rate, including world growth scaling." );
+        luna::set_fx( ut, "growth_duration", []( const islot_seed & seed, float rate ) -> time_duration {
+            if( rate <= 0 )
+            {
+                throw std::invalid_argument( "Growth rate must be positive" );
+            }
+            return seed.get_plant_epoch() * 3 / rate;
+        } );
         DOC( "Name of the plant." );
         luna::set_fx( ut, "get_plant_name", []( const islot_seed & s, int num ) { return s.plant_name.translated( num ); } );
 

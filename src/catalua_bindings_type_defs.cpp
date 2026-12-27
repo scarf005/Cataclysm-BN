@@ -504,6 +504,8 @@ auto cata::detail::reg_types( sol::state &lua ) -> void
         luna::set_fx( ut, "collapse_radius", []( const furn_t &f ) -> int { return f.bash.collapse_radius; } );
         DOC( "Item group that breaking this gives." );
         luna::set_fx( ut, "bash_drop_group", []( const furn_t &f ) -> std::string { return f.bash.drop_group.str(); } );
+        DOC( "Multiplier on the time a crop takes to grow in this furniture." );
+        luna::set_fx( ut, "plant_growth_multiplier", []( const furn_t &f ) -> float { return f.plant ? f.plant->growth_multiplier : 1.0f; } );
         DOC( "What the furniture turns into when something is planted in it. Nil if nothing can be." );
         luna::set_fx( ut, "plant_transform", []( const furn_t &f ) -> sol::optional<furn_str_id> {
             return f.plant ? sol::make_optional( f.plant->transform ) : sol::nullopt;
