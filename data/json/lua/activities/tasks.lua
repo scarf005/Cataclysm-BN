@@ -253,6 +253,16 @@ local cracking_finish = function(params)
   gapi.get_map():set_furn_at(gapi.abs_to_bub(params.activity.placement), FurnId.new("f_safe_c"):int_id())
 end
 
+---HackPRO targets electronic monsters regardless of species.
+---@param robot Monster
+---@return boolean
+function Character:can_override_robot(robot)
+  return not robot:is_dead_or_dying()
+    and robot:has_flag(MonsterFlag.ELECTRONIC)
+    and robot.friendly == 0
+    and assert(self:bub_pos():rl_dist(robot:bub_pos())) <= 10
+end
+
 ---The robot that the user reprograms, or nil after saying that it is lost.
 ---@param params LuaActivityCallbackParams
 ---@return Monster?

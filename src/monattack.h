@@ -5,10 +5,8 @@ class Creature;
 
 namespace mattack
 {
-bool none( monster *z );
 auto pull_metal_weapon_success_chance( int base_success, int distance ) -> int;
 bool pull_metal_weapon( monster *z );
-bool smash( monster *z );
 void smash_specific( monster *z, Creature *target );
 bool vortex( monster *z );
 /// handles zombie getting thrown when u.is_throw_immune()

@@ -35,11 +35,6 @@ TEST_CASE("success_chance_boundaries", "[success_chance]") {
         // INT 0: rng(1, 0) returns 0 or 1.
         CHECK(success_chance::decrypt_memory_card(best(6, 0)) > 0);
     }
-    SECTION("fish trap: survival 0 with 20 bait needs spot 5") {
-        CHECK(success_chance::fish_trap({.spot = 4, .bait = 20, .survival = 0}) < 0);
-        CHECK(success_chance::fish_trap({.spot = 5, .bait = 20, .survival = 0}) >= 0);
-        CHECK(success_chance::fish_trap({.spot = 4, .bait = 20, .survival = 2}) >= 0);
-    }
     SECTION("unlocks a car at mechanics 0 only with a security system or an alarm that is on") {
         CHECK_FALSE(success_chance::hotwire_possible(
             {.mechanics = 0, .alarm_on = false, .security = false}));

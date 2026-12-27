@@ -1755,7 +1755,8 @@ auto fluid_grid_disconnected_variant(const furn_id& id) -> std::optional<furn_id
 void furn_t::finalize() {
     if (examine == iexamine::workbench) {
         if (deployed_item.is_valid()) {
-            examine = iexamine::deployed_furniture;
+            examine = iexamine::lua_examine;
+            examine_action_id = "deployed_furniture";
         } else {
             examine = iexamine::none;
         }

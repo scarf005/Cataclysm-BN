@@ -21,6 +21,35 @@ local attacks = {}
 ---@type table<string, MonsterAttackConditions>
 local when = {}
 
+---@param _ MonsterAttackParams
+function attacks.NONE(_) return true end
+
+when.SMASH = { can_act = true }
+---@param params MonsterAttackParams
+function attacks.SMASH(params)
+  local monster = params.monster
+  local target = monster:attack_target()
+  if not target or not monster:is_adjacent(target, false) or target:has_flag(MonsterFlag.IMMOBILE) then return false end
+
+  monster:mod_moves(-400)
+  local dodged = monster:is_evaded({
+    target = target,
+    player = fill(locale.gettext("The %s takes a powerful swing at you, but you dodge it!"), monster:name(1)),
+    npc = fill(locale.gettext("The %s takes a powerful swing at <npcname>, who dodges it!"), monster:name(1)),
+  })
+  if dodged then return true end
+
+  local name = monster:disp_name(false, false)
+  target:add_msg({
+    player = fill(locale.gettext("A blow from %1$s sends %2$s flying!"), name, target:disp_name(false, false)),
+    npc = fill(locale.gettext("A blow from %s sends <npcname> flying!"), name),
+  })
+  local direction = gapi.angle_to(monster:get_pos_ms(), target:get_pos_ms())
+  local kind = monster:get_type():obj()
+  gapi.fling_creature(target, direction, kind.melee_sides * kind.melee_dice * 3, false)
+  return true
+end
+
 ---Shows what the monster does to its target, if the avatar sees the monster.
 ---@param opts { target: Creature, text: string } the text has places for both names
 function Monster:show_with_target(opts)

@@ -32,16 +32,6 @@ struct robot_target {
     bool mech = false;
 };
 
-/// The fish trap and the water around it.
-struct fish_trap_setup {
-    /// Fishing spot quality from 0 to 5. At 0, the player cannot fish.
-    int spot = 0;
-    /// Charges of bait in the trap.
-    int bait = 0;
-    /// Survival skill level.
-    int survival = 0;
-};
-
 /// The lock state of a vehicle that the player tries to unlock without a key.
 struct hotwire_state {
     /// Mechanics skill level.
@@ -67,10 +57,6 @@ auto vehicle_hack(const hacker& h) -> int;
 /// At -10 or below, a failed try can erase the card. With `best` set, a score of 0 or less means
 /// the player can never decrypt it.
 auto decrypt_memory_card(const hacker& h) -> int;
-/// Returns a score for the fish trap. Below 0, the trap never catches a fish.
-/// From 0 to 49, the trap catches 0 to 1 fish. From 50 to 99, it catches 0 to 2.
-/// From 100 to 199, it catches 1 to 2. At 200 or more, it catches 2 to 4.
-auto fish_trap(fish_trap_setup trap) -> int;
 /// Returns true if the player can unlock the car in some number of tries.
 /// At mechanics 1 or more, the player unlocks the car with the best hotwire roll.
 /// With the alarm on, the player unlocks the car by elimination after a fail.

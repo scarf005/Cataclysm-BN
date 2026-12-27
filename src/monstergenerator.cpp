@@ -471,9 +471,7 @@ void MonsterGenerator::init_phases()
 
 void MonsterGenerator::init_attack()
 {
-    add_hardcoded_attack( "NONE", mattack::none );
     add_hardcoded_attack( "PULL_METAL_WEAPON", mattack::pull_metal_weapon );
-    add_hardcoded_attack( "SMASH", mattack::smash );
 }
 
 void MonsterGenerator::init_defense()

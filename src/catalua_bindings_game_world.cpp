@@ -44,12 +44,15 @@ auto reg_game_api_world_helpers( luna::userlib &lib ) -> void
     luna::set_fx( lib, "call_builtin_examine",
     []( const std::string & examine_id, Character & who, const tripoint_bub_ms & pos ) -> void {
         auto &user = *who.as_player();
-        if( cata::has_lua_examine( examine_id ) )
+        const auto action = iexamine_function_from_string( examine_id );
+        // Only the explicit Lua dispatcher and lua: tile actions read the id from the tile.
+        if( action == &iexamine::lua_examine && examine_id != "lua_examine" &&
+            !examine_id.starts_with( "lua:" ) )
         {
             cata::run_lua_examine( examine_id, user, pos );
         } else
         {
-            iexamine_function_from_string( examine_id )( user, pos );
+            action( user, pos );
         }
     } );
 

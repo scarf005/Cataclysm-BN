@@ -24,7 +24,6 @@ namespace iexamine
 
 void none( player &p, const tripoint_bub_ms &examp );
 
-void deployed_furniture( player &p, const tripoint_bub_ms &pos );
 auto lua_examine( player &p, const tripoint_bub_ms &examp ) -> void;
 void autoclave_empty( player &p, const tripoint_bub_ms & );
 void use_furn_fake_item( player &p, const tripoint_bub_ms &examp );

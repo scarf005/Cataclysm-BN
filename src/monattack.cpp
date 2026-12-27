@@ -19,6 +19,7 @@
 #include "messages.h"
 #include "mondefense.h"
 #include "monster.h"
+#include "monstergenerator.h"
 #include "mtype.h"
 #include "npc.h"
 #include "output.h"
@@ -72,11 +73,6 @@ auto mattack::is_adjacent( const monster *z, const Creature *target,
     const auto &up   = target_above ? target->bub_pos() : z->bub_pos();
     const auto &down = target_above ? z->bub_pos() : target->bub_pos();
     return g->m.ter( up ) == t_open_air && g->m.is_outside( down );
-}
-
-bool mattack::none( monster * )
-{
-    return true;
 }
 
 auto mattack::pull_metal_weapon_success_chance( const int base_success, const int distance ) -> int
@@ -174,49 +170,7 @@ void mattack::smash_specific( monster *z, Creature *target )
         z->use_mech_power( -5 );
     }
     z->set_goal( target->bub_pos() );
-    smash( z );
-}
-
-bool mattack::smash( monster *z )
-{
-    if( !z->can_act() ) {
-        return false;
-    }
-
-    Creature *target = z->attack_target();
-    if( target == nullptr || !is_adjacent( z, target, false ) ) {
-        return false;
-    }
-
-    //Don't try to smash immobile targets
-    if( target->has_flag( MF_IMMOBILE ) ) {
-        return false;
-    }
-
-    // Costs lots of moves to give you a little bit of a chance to get away.
-    z->moves -= 400;
-
-    if( target->uncanny_dodge() ) {
-        return true;
-    }
-
-    // Can we dodge the attack? Uses player dodge function % chance (melee.cpp)
-    if( dodge_check( z, target ) ) {
-        target->add_msg_player_or_npc( _( "The %s takes a powerful swing at you, but you dodge it!" ),
-                                       _( "The %s takes a powerful swing at <npcname>, who dodges it!" ),
-                                       z->name() );
-        target->on_dodge( z, z->type->melee_skill * 2 );
-        return true;
-    }
-
-    target->add_msg_player_or_npc( _( "A blow from %1$s sends %2$s flying!" ),
-                                   _( "A blow from %s sends <npcname> flying!" ),
-                                   z->disp_name(), target->disp_name() );
-    // TODO: Make this parabolic
-    g->fling_creature( target, coord_to_angle( z->bub_pos(), target->bub_pos() ),
-                       z->type->melee_sides * z->type->melee_dice * 3 );
-
-    return true;
+    MonsterGenerator::generator().run_attack( "SMASH", *z );
 }
 
 /// Lets a target that is immune to throws flip an attacking monster to the ground.

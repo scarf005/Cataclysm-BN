@@ -7,8 +7,8 @@
 #include "map/lightmap.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
-#include "monattack.h"
 #include "monster.h"
+#include "monstergenerator.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "vehicle/vehicle.h"
@@ -118,7 +118,7 @@ TEST_CASE("visibility_prefetch_matches_fresh_pass_after_change", "[vision]") {
                     // moves, and a hulk without moves does not smash.
                     for (auto i = 0; i < 20 && g->u.bub_pos() == p; ++i) {
                         hulk.set_moves(100);
-                        mattack::smash(&hulk);
+                        REQUIRE(MonsterGenerator::generator().run_attack("SMASH", hulk));
                     }
                     REQUIRE(g->u.bub_pos() != p);
                 },

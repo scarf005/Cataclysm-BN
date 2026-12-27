@@ -35,6 +35,11 @@ if (BUILD_TESTING AND MCP)
     file(GLOB CATA_TEST_REAL_MESSAGES CONFIGURE_DEPENDS mcp/messages/*.cpp)
     add_executable(cata_test-mcp-messages test_main.cpp fork_cases.cpp map_helpers.cpp player_helpers.cpp
         state_helpers.cpp options_helpers.cpp mcp/client_screen_support.cpp ${CATA_TEST_REAL_MESSAGES}
+        # Exercise the same Lua actions with both the real message log and the test log.
+        mcp/fresh_world.cpp mcp/lua_use_support.cpp
+        mcp/lua_examine_stations_test.cpp mcp/lua_examine_furniture_test.cpp
+        mcp/lua_autoclave_use_test.cpp mcp/lua_deployed_furniture_test.cpp mcp/lua_fish_trap_test.cpp
+        mcp/lua_ma_manual_test.cpp mcp/lua_robot_target_test.cpp mcp/lua_smash_test.cpp
         ${CMAKE_SOURCE_DIR}/src/messages.cpp)
     target_include_directories(cata_test-mcp-messages PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(cata_test-mcp-messages PRIVATE cataclysm-bn-mcp-common cataclysm-bn-game)

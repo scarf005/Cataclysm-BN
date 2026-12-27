@@ -1033,12 +1033,9 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "AUTOCLAVE", &iuse::autoclave );
     add_iuse( "BOLTCUTTERS", &iuse::boltcutters );
     add_iuse( "CRAFT", &iuse::craft );
-    add_iuse( "FISH_TRAP", &iuse::fish_trap );
     add_iuse( "HACKSAW", &iuse::hacksaw );
-    add_iuse( "MA_MANUAL", &iuse::ma_manual );
     add_iuse( "OXYTORCH", &iuse::oxytorch );
     add_iuse( "PICK_LOCK", &iuse::pick_lock );
 

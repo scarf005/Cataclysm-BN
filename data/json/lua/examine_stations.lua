@@ -35,6 +35,15 @@ local is_deployed = function(pos)
 end
 
 ---@param params ExamineParams
+examine.deployed_furniture = function(params)
+  local map, pos = gapi.get_map(), params.pos
+  local name = map:furn_name_at(pos)
+  if not gapi.query_yn(fill(locale.gettext("Take down the %s?"), name)) then return end
+  params.user:tell({ kind = MsgType.info, text = fill(locale.gettext("You take down the %s."), name) })
+  map:take_down_furniture(pos, pos)
+end
+
+---@param params ExamineParams
 local get_items = function(params)
   look(params)
   gapi.pick_up_at(params.pos)

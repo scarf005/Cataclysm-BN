@@ -76,7 +76,6 @@
 #include "map/mapdata.h"
 #include "map/submap.h"
 #include "map/utils/map_functions.h"
-#include "map/utils/map_utils.h"
 #include "map_iterator.h"
 #include "item/material.h"
 #include "messages.h"
@@ -193,17 +192,6 @@ auto iexamine::try_start_hacking( player &p, const tripoint_bub_ms &examp ) -> b
     act->values = { use_bionic };
     p.assign_activity( std::move( act ) );
     return true;
-}
-
-void iexamine::deployed_furniture( player &p, const tripoint_bub_ms &pos )
-{
-    map &here = get_map();
-    if( !query_yn( _( "Take down the %s?" ), here.furn( pos ).obj().name() ) ) {
-        return;
-    }
-    p.add_msg_if_player( m_info, _( "You take down the %s." ),
-                         here.furn( pos ).obj().name() );
-    map_funcs::take_down_deployed_furniture( pos, pos );
 }
 
 /**
@@ -946,7 +934,6 @@ iexamine_function iexamine_function_from_string( const std::string &function_nam
 
     static const std::map<std::string, iexamine_function> function_map = {{
             { "none", &iexamine::none },
-            { "deployed_furniture", &iexamine::deployed_furniture },
             { "lua_examine", &iexamine::lua_examine },
             { "use_furn_fake_item", &iexamine::use_furn_fake_item },
             { "autoclave_empty", &iexamine::autoclave_empty },

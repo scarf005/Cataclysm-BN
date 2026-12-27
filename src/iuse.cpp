@@ -16,7 +16,6 @@
 #include "cata_utility.h"
 #include "character.h"
 #include "character_functions.h"
-#include "character_martial_arts.h"
 #include "color.h"
 #include "coordinates.h"
 #include "crafting.h"
@@ -33,14 +32,12 @@
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "handle_liquid.h"
-#include "iexamine.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse_actor.h" // For firestarter
 #include "json.h"
-#include "math/line.h"
 #include "locations.h"
 #include "map/field.h"
 #include "map/field_type.h"
@@ -48,12 +45,9 @@
 #include "map/map_selector.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"
-#include "martialarts.h"
 #include "memory_fast.h"
 #include "messages.h"
-#include "mongroup.h"
 #include "monster.h"
-#include "monstergenerator.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -74,7 +68,6 @@
 #include "input.h"
 #include "requirements.h"
 #include "ret_val.h"
-#include "rng.h"
 #include "sounds.h"
 #include "speech.h"
 #include "utils/string_formatter.h"
@@ -119,14 +112,9 @@ static const efftype_id effect_music( "music" );
 static const efftype_id effect_sleep( "sleep" );
 
 static const skill_id skill_mechanics( "mechanics" );
-static const skill_id skill_survival( "survival" );
 
 static const quality_id qual_AXE( "AXE" );
 static const quality_id qual_LOCKPICK( "LOCKPICK" );
-
-static const mongroup_id GROUP_FISH( "GROUP_FISH" );
-
-#include "utils/success_chance.h"
 
 void remove_radio_mod( item &it, player &p )
 {
@@ -196,124 +184,6 @@ int iuse::good_fishing_spot( const tripoint_bub_ms &pos )
     g->u.add_msg_if_player(
         m_info, _( "You doubt you will catch anything here, best look elsewhere" ) );
     return 0;
-}
-
-int iuse::fish_trap( player *p, item *it, bool t, const tripoint_bub_ms &pos )
-{
-    if( !t ) {
-        // Handle deploying fish trap.
-        if( it->is_active() ) {
-            it->deactivate();
-            return 0;
-        }
-
-        if( it->charges < 0 ) {
-            it->charges = 0;
-            return 0;
-        }
-        if( p->is_mounted() ) {
-            p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-            return 0;
-        }
-        if( p->is_underwater() ) {
-            p->add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-            return 0;
-        }
-
-        if( it->charges == 0 ) {
-            p->add_msg_if_player( _( "Fish are not foolish enough to go in here without bait." ) );
-            return 0;
-        }
-
-        const std::optional<tripoint_bub_ms> pnt_ = choose_adjacent( _( "Put fish trap where?" ) );
-        if( !pnt_ ) {
-            return 0;
-        }
-        const auto pnt = *pnt_;
-
-        if( !g->m.has_flag( "FISHABLE", pnt ) ) {
-            p->add_msg_if_player( m_info, _( "You can't fish there!" ) );
-            return 0;
-        }
-        const auto spot = good_fishing_spot( pnt );
-        if( spot == 0 ) {
-            return 0;
-        }
-        if( success_chance::fish_trap( { .spot = spot, .bait = it->charges, .survival = p->get_skill_level( skill_survival ) } )
-            < 0 &&
-            !query_yn(
-                _( "With your survival skill and this much bait, you will never catch a fish here.  Set it anyway?" ) ) ) {
-            return 0;
-        }
-        it->activate();
-        it->set_age( 0_turns );
-        g->m.add_item_or_charges( pnt, it->detach() );
-        p->add_msg_if_player( m_info,
-                              _( "You place the fish trap, in three hours or so you may catch some fish." ) );
-
-        return 0;
-
-    } else {
-        // Handle processing fish trap over time.
-        if( it->charges == 0 ) {
-            it->deactivate();
-            return 0;
-        }
-        if( it->age() > 3_hours ) {
-            it->deactivate();
-
-            if( !g->m.has_flag( "FISHABLE", pos ) ) {
-                return 0;
-            }
-            const auto success = success_chance::fish_trap( { .spot = good_fishing_spot( pos ), .bait = it->charges, .survival = p->get_skill_level( skill_survival ) } );
-
-            it->charges = 0;
-
-            int caught = 0;
-
-            if( success >= 200 ) {
-                caught = rng( 2, 4 );
-            } else if( success < 200 && success >= 100 ) {
-                caught = rng( 1, 2 );
-            } else if( success < 100 && success >= 50 ) {
-                caught = rng( 0, 2 );
-            } else if( success < 50 && success >= 0 ) {
-                caught = rng( 0, 1 );
-            } else {
-                caught = 0;
-            }
-
-            if( caught == 0 ) {
-                p->practice( skill_survival, rng( 10, 25 ) );
-                return 0;
-            }
-            for( int i = 0; i < caught; i++ ) {
-                p->practice( skill_survival, rng( 4, 8 ) );
-                const std::vector<mtype_id> fish_group = MonsterGroupManager::GetMonstersFromGroup(
-                            GROUP_FISH );
-                const mtype_id &fish_mon = random_entry_ref( fish_group );
-                g->m.add_item_or_charges( pos, item::make_corpse( fish_mon, it->birthday() + rng( 0_turns,
-                                          3_hours ) ) );
-            }
-        }
-        return 0;
-    }
-}
-
-auto iuse::ma_manual( player *p, item *it, bool, const tripoint_bub_ms & ) -> int
-{
-    // [CR] - should NPCs just be allowed to learn this stuff? Just like that?
-
-    const auto style_to_learn = martial_art_learned_from( *it->type );
-
-    if( !style_to_learn.is_valid() ) {
-        debugmsg( "ERROR: Invalid martial art" );
-        return 0;
-    }
-
-    p->martial_arts_data->learn_style( style_to_learn, p->is_avatar() );
-
-    return 1;
 }
 
 void act_vehicle_siphon( vehicle * ); // veh_interact.cpp
@@ -566,30 +436,6 @@ int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix
     } else {
         return 0;
     }
-}
-
-namespace
-{
-auto is_hackable_robot( const monster &mon ) -> bool
-{
-    // HackPRO targets electronic robots regardless of species naming.
-    return mon.has_flag( MF_ELECTRONIC );
-}
-
-} // namespace
-
-bool iuse::robotcontrol_can_target( player *p, const monster &m )
-{
-    return !m.is_dead()
-           && is_hackable_robot( m )
-           && m.friendly == 0
-           && rl_dist( p->bub_pos(), m.bub_pos() ) <= 10;
-}
-
-int iuse::autoclave( player *p, item *, bool, const tripoint_bub_ms &pos )
-{
-    iexamine::autoclave_empty( *p, pos );
-    return 0;
 }
 
 bool item::release_monster( const tripoint_bub_ms &target, const int radius )

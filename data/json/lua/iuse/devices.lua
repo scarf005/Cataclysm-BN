@@ -59,6 +59,14 @@ function Character:report_bionics(found)
   })
 end
 
+---@param params ItemUseParams
+local autoclave = function(params)
+  gapi.call_builtin_examine("autoclave_empty", params.user, params.pos)
+  return 0
+end
+
+uses.AUTOCLAVE = { use = autoclave, on_tick = autoclave }
+
 uses.NOTE_BIONICS = {
   ---@param params ItemUseParams
   use = function(params)

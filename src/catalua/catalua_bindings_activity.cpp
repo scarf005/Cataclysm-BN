@@ -24,7 +24,6 @@
 #include "item/harvest.h"
 #include "item/material.h"
 #include "itype.h"
-#include "iuse.h"
 #include "iuse_actor.h"
 #include "locations.h"
 #include "magic/magic.h"
@@ -304,10 +303,6 @@ auto reg_character_work(sol::state& lua) -> void {
         who.perform_uninstall(
             opts.get<bionic_id>("bionic"), opts.get<int>("difficulty"), opts.get<int>("success"),
             opts.get<int>("skill"));
-    });
-    DOC("Whether the character can try to turn a robot into an ally: it is near, not friendly yet, and can be hacked.");
-    luna::set_fx(ut, "can_override_robot", [](Character& who, const monster& robot) -> bool {
-        return iuse::robotcontrol_can_target(who.as_player(), robot);
     });
     DOC("Walks to a tile next to `pos` and then starts an activity. Returns false if there is no way.");
     DOC_PARAMS("pos", "activity");

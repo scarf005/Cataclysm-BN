@@ -51,10 +51,6 @@ auto decrypt_memory_card(const hacker& h) -> int {
     return h.computer * h.up(1, h.computer) * h.up(1, h.intelligence) - h.down(30, 80);
 }
 
-auto fish_trap(const fish_trap_setup trap) -> int {
-    return -250 + 15 * trap.spot + trap.bait * (trap.survival + 2 * trap.spot);
-}
-
 auto hotwire_possible(const hotwire_state car) -> bool {
     return car.mechanics > 0 || car.alarm_on || car.security;
 }

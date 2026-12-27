@@ -26,4 +26,12 @@
     "force_unarmed": true,
     "techniques": ["test_tec_kick"],
   },
+  {
+    "type": "GENERIC",
+    "id": "test_manual_karate",
+    "copy-from": "book_martial",
+    "name": { "str": "test karate manual" },
+    "description": "Teaches karate.",
+    "book_data": { "martial_art": "style_karate" },
+  },
 ]

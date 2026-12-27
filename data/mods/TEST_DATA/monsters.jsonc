@@ -529,4 +529,10 @@
     "description": "This monster exists only for testing purposes.",
     "death_function": ["test_lua_death_fails", "test_lua_death"],
   },
+  {
+    "type": "MONSTER",
+    "id": "mon_test_mech_lifter",
+    "copy-from": "mon_mech_lifter",
+    "name": { "str": "test lifting mech" },
+  },
 ]

@@ -35,6 +35,26 @@ local moves_per_turn = 100
 
 local uses = {}
 
+---@param params ItemUseParams
+local ma_manual = function(params)
+  local id = params.item:get_type()
+  local kind = id:obj()
+  if kind:can_use("MA_MANUAL") then
+    local book = kind:slot_book()
+    local style = book and book.martial_art
+    if not style or style:is_null() then
+      gdebug.debugmsg(string.format("Item '%s' which claims to teach a martial art is missing martial_art", id:str()))
+    elseif style:is_valid() then
+      params.user:learn_style(style)
+      return 1
+    end
+  end
+  gdebug.debugmsg("ERROR: Invalid martial art")
+  return 0
+end
+
+uses.MA_MANUAL = { use = ma_manual, on_tick = ma_manual }
+
 ---Whether the character gets air under water.
 ---@return boolean
 function Character:breathes_under_water()
