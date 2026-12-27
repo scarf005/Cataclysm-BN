@@ -6,16 +6,23 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "creature.h"
+#include "creature_tracker.h"
 #include "engine_client/calculation.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "gun_mode.h"
 #include "init.h"
+#include "item.h"
+#include "item_functions.h"
 #include "map/map.h"
 #include "map/utils/map_functions.h"
+#include "math/line.h"
 #include "mod_manager.h"
+#include "monster.h"
 #include "npc.h"
 #include "npc_class.h"
 #include "player_activity.h"
+#include "ranged.h"
 #include "translations.h"
 #include "type_id.h"
 #include "utils/string_formatter.h"
@@ -468,6 +475,134 @@ auto squad_deploy::forget(npc& who) -> void {
 }
 
 namespace {
+/// Choose an action before consulting squad.rules/1. Only a target we can engage from
+/// this square should interrupt a blocked squad member's retry.
+enum class defense { reach, shoot, reload, aim, melee };
+
+struct post_attack {
+    defense move;
+    Creature* target;
+    std::optional<gun_mode_id> switch_to;
+};
+
+struct post_gun {
+    gun_mode mode;
+    std::optional<gun_mode_id> switch_to;
+};
+
+auto firing_mode(npc& who) -> post_gun {
+    const auto& weapon = who.combat_weapon();
+    if (!weapon.is_gun()) { return {}; }
+    const auto usable = [&](const gun_mode& mode) {
+        return mode && !mode.melee() && !mode.flags.contains("NPC_AVOID")
+            && (!who.rules.has_flag(ally_rule::use_silent) || mode->is_silent())
+            && who.meets_requirements(*mode) && item_funcs::shots_remaining(who, *mode) >= mode.qty;
+    };
+    const auto current = weapon.gun_current_mode();
+    if (usable(current)) { return {.mode = current, .switch_to = std::nullopt}; }
+    // A bayonet or a burst with too few rounds need not disable single shots.
+    for (const auto& [id, mode] : weapon.gun_all_modes()) {
+        if (usable(mode)) { return {.mode = mode, .switch_to = id}; }
+    }
+    return {};
+}
+
+/// The friends cache can miss a new arrival when an activity skips the AI update.
+/// Trace the projectile path, including the square beside the muzzle and possible overshoot.
+struct shot {
+    tripoint_bub_ms target;
+    const item& gun;
+};
+
+auto safe_shot(const npc& who, const shot& option) -> bool {
+    const auto& [tar, gun] = option;
+    if (!who.wont_hit_friend(tar, gun, false)) { return false; }
+    auto line = get_map().find_clear_path(who.bub_pos(), tar);
+    line.insert(line.begin(), who.bub_pos());
+    const auto beyond = gun.gun_range(true) - rl_dist(who.bub_pos(), tar);
+    if (beyond > 0) { line.append_range(continue_line(line, beyond)); }
+    return std::ranges::none_of(line, [&](const auto& p) {
+        const auto* other = g->critter_at(p);
+        return other && other != &who && !other->is_dead_state()
+            && (other->is_player() || who.attitude_to(*other) == Attitude::A_FRIENDLY);
+    });
+}
+
+auto defend_from_post(npc& who) -> std::optional<post_attack> {
+    if (who.rules.has_flag(ally_rule::forbid_engage)) { return std::nullopt; }
+    const auto& wielded = who.primary_weapon();
+    const auto reach = wielded.reach_range(who);
+    const auto guns = who.rules.has_flag(ally_rule::use_guns);
+    const auto [mode, switch_to] = guns ? firing_mode(who) : post_gun{};
+    const auto reload =
+        guns && wielded.is_gun() && !wielded.ammo_sufficient()
+        && (!who.rules.has_flag(ally_rule::use_silent) || wielded.is_silent());
+    const auto reload_range = reload ? wielded.gun_range(true) : 0;
+    const auto range = mode ? mode->gun_range(true) : 0;
+    const auto max_distance = std::max({1, reach, range, reload_range});
+
+    auto best = std::optional<post_attack>{};
+    auto closest = std::numeric_limits<int>::max();
+    const auto consider = [&](Creature& other) {
+        const auto tar = other.bub_pos();
+        const auto dist = rl_dist(who.bub_pos(), tar);
+        if (dist < 1 || dist > max_distance || other.is_dead_state()
+            || who.attitude_to(other) != Attitude::A_HOSTILE || !who.sees(other)) {
+            return;
+        }
+        const auto offer = [&](defense move) {
+            if (!best || move < best->move || (move == best->move && dist < closest)) {
+                best = post_attack{.move = move, .target = &other, .switch_to = switch_to};
+                closest = dist;
+            }
+        };
+        if (reach > 1 && dist <= reach && who.clear_shot_reach(tar)) {
+            offer(defense::reach);
+            return;
+        }
+        if (dist == 1 && tar.z() == who.bub_pos().z()) { offer(defense::melee); }
+        if ((dist > range && dist > reload_range) || !who.clear_shot_reach(tar, false)) { return; }
+        if (dist <= reload_range && who.can_reload_current()) { offer(defense::reload); }
+        if (dist > range || !safe_shot(who, {.target = tar, .gun = *mode})) { return; }
+        // Accuracy uses total recoil. Only personal recoil can be reduced by aiming.
+        if (who.confident_gun_mode_range(mode, ranged::recoil_total(who)) >= dist) {
+            offer(defense::shoot);
+        } else if (
+            ranged::aim_per_move(who, *mode, who.recoil) > 0
+            && who.confident_gun_mode_range(mode, ranged::get_most_accurate_sight(who, *mode))
+                   >= dist) {
+            offer(defense::aim);
+        }
+    };
+    for (const auto& other : g->critter_tracker->get_monsters_list()) { consider(*other); }
+    for (const auto& other : g->raw_npcs()) { consider(*other); }
+    return best;
+}
+
+auto defend(npc& who, const post_attack& attack) -> void {
+    if ((attack.move == defense::shoot || attack.move == defense::aim) && attack.switch_to
+        && !who.combat_weapon().gun_set_mode(*attack.switch_to)) {
+        return;
+    }
+    switch (attack.move) {
+        case defense::reach:
+            who.reach_attack(attack.target->bub_pos());
+            break;
+        case defense::shoot:
+            who.shoot_at(attack.target->bub_pos());
+            break;
+        case defense::reload:
+            who.do_reload(who.primary_weapon());
+            break;
+        case defense::aim:
+            who.aim();
+            break;
+        case defense::melee:
+            who.melee_attack(*attack.target, false);
+            break;
+    }
+}
+
 auto advance(npc& who) -> bool {
     auto& order = who.deployment;
     const auto& here = get_map();
@@ -509,26 +644,16 @@ auto squad_deploy::take_turn(npc& who) -> bool {
     auto& order = *who.deployment;
     const bool arrived = who.abs_pos() == order.target;
     if (arrived) { order.blocked = false; }
-    // The ordinary AI can decline pursuit even when someone beside the post attacks.
-    Creature* enemy = nullptr;
-    if (!who.rules.has_flag(ally_rule::forbid_engage)) {
-        for (const auto& offset : eight_horizontal_neighbors) {
-            auto* const other = g->critter_at(who.bub_pos() + offset);
-            if (other && !other->is_dead_state() && who.attitude_to(*other) == Attitude::A_HOSTILE
-                && who.sees(*other)) {
-                enemy = other;
-                break;
-            }
-        }
-    }
+    const auto attack = arrived || order.blocked ? defend_from_post(who) : std::nullopt;
     // Bit order is part of squad.rules/1.
     const auto retry_due = order.blocked && action_time_scale::once_every_this_tick(order.retry);
     const auto facts =
-        (arrived ? 8U : 0U) | (order.blocked ? 4U : 0U) | (retry_due ? 2U : 0U) | (enemy ? 1U : 0U);
+        (arrived ? 8U : 0U) | (order.blocked ? 4U : 0U) | (retry_due ? 2U : 0U)
+        | (attack ? 1U : 0U);
     const auto before = who.get_moves();
     switch (server_rules().actions[facts]) {
         case action::defend:
-            if (enemy) { who.melee_attack(*enemy, false); }
+            if (attack) { defend(who, *attack); }
             break;
         case action::retry:
         case action::advance:

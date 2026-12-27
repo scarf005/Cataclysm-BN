@@ -1,5 +1,6 @@
 #include "action.h"
 #include "avatar.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catalua.h"
 #include "catalua/catalua_impl.h"
@@ -10,6 +11,7 @@
 #include "engine_client/engine_client_session.h"
 #include "engine_client/game_session.h"
 #include "game.h"
+#include "game/handling_constants.h"
 #include "game_client/client_input.h"
 #include "init.h"
 #include "input.h"
@@ -1121,6 +1123,167 @@ TEST_CASE("drafted followers defend their post without a pursuit target", "[mcp]
     CHECK(enemy.get_hp() < health);
     CHECK(who.abs_pos() == post);
     CHECK(get_avatar().abs_pos() == avatar);
+}
+
+namespace {
+/// Keep the shooter outside follow distance, with daylight and a clear line to the east.
+struct firing_post: squad_scene {
+    const time_point previous = calendar::turn;
+    npc& who = *members.front();
+    const tripoint_abs_ms post = get_avatar().abs_pos() + point_rel_ms(10, 0);
+    const itype_id ammo{"shot_slug"};
+
+    firing_post() {
+        clear_character(who);
+        who.setpos(post);
+        who.set_skill_level(skill_id("gun"), 10);
+        who.set_skill_level(skill_id("shotgun"), 10);
+        who.set_primary_weapon(item::spawn("test_shotgun"));
+        who.recoil = MAX_RECOIL;
+        REQUIRE(send({{"action", "draft"}, {"npc_ids", ids()}}).contains("result"));
+        REQUIRE(who.rules.has_flag(ally_rule::use_guns));
+        set_time(calendar::turn_zero + 12_hours);
+    }
+    ~firing_post() { set_time(previous); }
+
+    /// The client can recenter the map when it handles the draft order.
+    auto target() const -> tripoint_bub_ms { return who.bub_pos() + point_rel_ms(6, 0); }
+
+    auto zombie() const -> monster& {
+        auto& enemy = spawn_test_monster("mon_test_zombie", target());
+        REQUIRE(who.sees(enemy));
+        REQUIRE(who.attitude_to(enemy) == Attitude::A_HOSTILE);
+        return enemy;
+    }
+
+    auto until_hit(const Creature& enemy) -> void {
+        const auto hp = enemy.get_hp();
+        const auto rounds = who.primary_weapon().ammo_remaining();
+        REQUIRE(rounds > 0);
+        for (auto turn = 0; turn < 20 && enemy.get_hp() == hp; ++turn) {
+            take_turns(1);
+            REQUIRE(who.abs_pos() == post);
+        }
+        CHECK(who.primary_weapon().ammo_remaining() < rounds);
+        CHECK(enemy.get_hp() < hp);
+    }
+};
+} // namespace
+
+/// Exercise npc::move from maximum recoil, including the turn spent aiming before a shot.
+TEST_CASE("drafted gunners aim and fire from a distant post", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.primary_weapon().ammo_set(scene.ammo, 8);
+    auto& enemy = scene.zombie();
+    scene.take_turns(1);
+    CHECK(who.abs_pos() == scene.post);
+    CHECK(who.recoil < MAX_RECOIL);
+    CHECK(who.primary_weapon().ammo_remaining() == 8);
+    scene.until_hit(enemy);
+}
+
+/// A refusal must hold for long enough to aim and shoot. Lifting it must permit the same shot.
+TEST_CASE("drafted gunners obey standing fire orders", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.primary_weapon().ammo_set(scene.ammo, 8);
+    REQUIRE_FALSE(who.primary_weapon().is_silent());
+    auto& enemy = scene.zombie();
+    const auto rule =
+        GENERATE(ally_rule::forbid_engage, ally_rule::use_guns, ally_rule::use_silent);
+    CAPTURE(rule);
+    REQUIRE(who.rules.has_flag(rule) == (rule == ally_rule::use_guns));
+    who.rules.toggle_flag(rule);
+    scene.take_turns(5);
+    CHECK(who.abs_pos() == scene.post);
+    CHECK(who.recoil == MAX_RECOIL);
+    CHECK(who.primary_weapon().ammo_remaining() == 8);
+    who.rules.toggle_flag(rule);
+    scene.until_hit(enemy);
+}
+
+/// A direct turn has no fresh friends cache. Block a fully aimed shot with a live occupant.
+TEST_CASE("drafted gunners hold fire across friends", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.primary_weapon().ammo_set(scene.ammo, 8);
+    who.recoil = 0;
+    const auto between = scene.post + point_rel_ms(3, 0);
+    SECTION("clear line") {
+        scene.zombie();
+        who.set_moves(100);
+        REQUIRE(squad_deploy::take_turn(who));
+        CHECK(who.primary_weapon().ammo_remaining() < 8);
+        CHECK(who.abs_pos() == scene.post);
+        return;
+    }
+    SECTION("avatar") { get_avatar().setpos(between); }
+    SECTION("follower") { scene.members.back()->setpos(between); }
+    SECTION("beside the muzzle") { get_avatar().setpos(scene.post + tripoint_east); }
+    SECTION("behind the target") { get_avatar().setpos(scene.post + point_rel_ms(8, 0)); }
+    SECTION("friendly monster") {
+        auto& pet = spawn_test_monster("mon_test_zombie", who.bub_pos() + point_rel_ms(3, 0));
+        pet.friendly = -1;
+        REQUIRE(who.attitude_to(pet) == Attitude::A_FRIENDLY);
+    }
+    scene.zombie();
+    who.set_moves(100);
+    REQUIRE(squad_deploy::take_turn(who));
+    CHECK(who.primary_weapon().ammo_remaining() == 8);
+    CHECK(who.abs_pos() == scene.post);
+    CHECK(who.get_moves() <= 0);
+}
+
+/// An empty gun needs ammunition before aiming. The hold-fire order also forbids reloading.
+TEST_CASE("drafted gunners reload at their post", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.i_add(item::spawn(scene.ammo, calendar::turn, 8));
+    auto& enemy = scene.zombie();
+    REQUIRE(who.can_reload_current());
+    who.rules.set_flag(ally_rule::forbid_engage);
+    scene.take_turns(1);
+    CHECK(who.primary_weapon().ammo_remaining() == 0);
+    CHECK(who.abs_pos() == scene.post);
+    who.rules.clear_flag(ally_rule::forbid_engage);
+    scene.take_turns(1);
+    CHECK(who.abs_pos() == scene.post);
+    scene.until_hit(enemy);
+}
+
+/// Only a blocked march can be interrupted. A shot must never move the blocked follower.
+TEST_CASE("drafted gunners keep marching until blocked", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.primary_weapon().ammo_set(scene.ammo, 8);
+    who.recoil = 0;
+    scene.zombie();
+    REQUIRE(who.deployment);
+    who.deployment->target = scene.post + point_rel_ms(0, 5);
+    SECTION("clear route") {
+        scene.take_turns(1);
+        CHECK(who.abs_pos() != scene.post);
+        CHECK(who.primary_weapon().ammo_remaining() == 8);
+    }
+    SECTION("blocked route") {
+        who.deployment->blocked = true;
+        scene.take_turns(1);
+        CHECK(who.abs_pos() == scene.post);
+        CHECK(who.primary_weapon().ammo_remaining() < 8);
+    }
+}
+
+/// A hostile NPC is a target even when the monster list is empty.
+TEST_CASE("drafted gunners fire at hostile NPCs", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    scene.who.primary_weapon().ammo_set(scene.ammo, 8);
+    auto& enemy = spawn_npc(scene.target(), "test_talker");
+    enemy.set_attitude(NPCATT_KILL);
+    REQUIRE(enemy.bub_pos() == scene.target());
+    REQUIRE(scene.who.attitude_to(enemy) == Attitude::A_HOSTILE);
+    REQUIRE(scene.who.sees(enemy));
+    scene.until_hit(enemy);
 }
 
 /// One order sends both followers to squares of their own. They walk there and stay on ordinary

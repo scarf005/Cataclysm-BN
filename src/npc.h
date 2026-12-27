@@ -1081,6 +1081,13 @@ class npc : public player
         // Returns true if did wield it
         bool wield_better_weapon();
 
+        /// The active bionic weapon takes precedence over the weapon in hand.
+        auto combat_weapon() -> item &; // *NOPAD*
+        /// Aim and fire at a chosen square without changing the pursuit target.
+        auto shoot_at( const tripoint_bub_ms &tar ) -> void;
+        /// Reach attacks also need the intervening squares to be unoccupied.
+        auto clear_shot_reach( const tripoint_bub_ms &to, bool check_ally = true ) const -> bool;
+
         // Helper functions for ranged combat
         // Multiplier for acceptable angle of inaccuracy
         double confidence_mult() const;

@@ -316,11 +316,10 @@ bool compare_sound_alert( const dangerous_sound &sound_a, const dangerous_sound 
     return sound_a.volume < sound_b.volume;
 }
 
-static bool clear_shot_reach( const tripoint_bub_ms &from, const tripoint_bub_ms &to,
-                              bool check_ally = true )
+auto npc::clear_shot_reach( const tripoint_bub_ms &to, bool check_ally ) const -> bool
 {
     ZoneScopedN( "clear_shot_reach" );
-    std::vector<tripoint_bub_ms> path = line_to( from, to );
+    std::vector<tripoint_bub_ms> path = line_to( bub_pos(), to );
     tripoint_bub_ms target_point = path.back();
     path.pop_back();
     if( path.empty() ) {
@@ -697,7 +696,7 @@ void npc::assess_danger()
                 continue;
             }
             // ignore targets behind glass even if we can see them
-            if( !clear_shot_reach( bub_pos(), critter.bub_pos(), false ) ) {
+            if( !clear_shot_reach( critter.bub_pos(), false ) ) {
                 continue;
             }
 
@@ -750,7 +749,7 @@ void npc::assess_danger()
             return 0.0f;
         }
         // ignore targets behind glass even if we can see them
-        if( !clear_shot_reach( bub_pos(), foe.bub_pos(), false ) ) {
+        if( !clear_shot_reach( foe.bub_pos(), false ) ) {
             return 0.0f;
         }
         bool is_too_close = dist <= def_radius;
@@ -1516,15 +1515,17 @@ void npc::act_melee()
     return;
 }
 
+auto npc::combat_weapon() -> item & // *NOPAD*
+{
+    return cbm_active.is_null() ? primary_weapon() : *cbm_fake_active;
+}
+
 void npc::act_aim()
 {
     ZoneScoped;
-    gun_mode mode = cbm_active.is_null() ? primary_weapon().gun_current_mode() :
-                    cbm_fake_active->gun_current_mode();
+    auto mode = combat_weapon().gun_current_mode();
     if( !mode ) {
-        std::string error_weapon = cbm_active.is_null() ? primary_weapon().tname() :
-                                   cbm_fake_active->tname();
-        debugmsg( "NPC tried to aim %s without valid mode.", error_weapon );
+        debugmsg( "NPC tried to aim %s without valid mode.", combat_weapon().tname() );
     }
 
     bool did_aim = aim();
@@ -1538,13 +1539,15 @@ void npc::act_shoot()
 {
     ZoneScoped;
     auto *cur = current_target();
-    auto tar = cur != nullptr ? cur->bub_pos() : bub_pos();
-    gun_mode mode = cbm_active.is_null() ? primary_weapon().gun_current_mode() :
-                    cbm_fake_active->gun_current_mode();
+    shoot_at( cur != nullptr ? cur->bub_pos() : bub_pos() );
+}
+
+auto npc::shoot_at( const tripoint_bub_ms &tar ) -> void
+{
+    auto mode = combat_weapon().gun_current_mode();
     if( !mode ) {
-        std::string error_weapon = cbm_active.is_null() ? primary_weapon().tname() :
-                                   cbm_fake_active->tname();
-        debugmsg( "NPC tried to shoot %s without valid mode.", error_weapon );
+        debugmsg( "NPC tried to shoot %s without valid mode.", combat_weapon().tname() );
+        return;
     }
 
     aim();
@@ -1837,7 +1840,7 @@ npc_action npc::method_of_attack()
 
     auto tar = critter->bub_pos();
     int dist = rl_dist( bub_pos(), tar );
-    const bool has_los = clear_shot_reach( bub_pos(), tar, false );
+    const bool has_los = clear_shot_reach( tar, false );
     const bool same_z = tar.z() == bub_pos().z();
     const int cur_recoil = ranged::recoil_total( *this );
 
@@ -1890,8 +1893,7 @@ npc_action npc::method_of_attack()
         return npc_noop;
     }
 
-    gun_mode g_mode = cbm_active.is_null() ? primary_weapon().gun_current_mode() :
-                      cbm_fake_active->gun_current_mode();
+    auto g_mode = combat_weapon().gun_current_mode();
     if( !can_use_gun || dist == 0 ||
         ( g_mode && ( ( use_silent && !g_mode->is_silent() ) ||
                       ( item_funcs::shots_remaining( *this, *g_mode ) < g_mode.qty ) ) ) ) {
@@ -1900,7 +1902,7 @@ npc_action npc::method_of_attack()
 
     // reach attacks are silent and consume no ammo so prefer these if available
     int reach_range = primary_weapon().reach_range( *this );
-    if( reach_range > 1 && reach_range >= dist && clear_shot_reach( bub_pos(), tar ) ) {
+    if( reach_range > 1 && reach_range >= dist && clear_shot_reach( tar ) ) {
         add_msg( m_debug, "%s is trying a reach attack", disp_name() );
         return npc_reach_attack;
     }
@@ -2706,12 +2708,9 @@ bool npc::wont_hit_friend( const tripoint_bub_ms &tar, const item &it, bool thro
 
 bool npc::aim()
 {
-    gun_mode mode = cbm_active.is_null() ? primary_weapon().gun_current_mode() :
-                    cbm_fake_active->gun_current_mode();
+    auto mode = combat_weapon().gun_current_mode();
     if( !mode ) {
-        std::string error_weapon = cbm_active.is_null() ? primary_weapon().tname() :
-                                   cbm_fake_active->tname();
-        debugmsg( "NPC tried to aim %s without valid mode.", error_weapon );
+        debugmsg( "NPC tried to aim %s without valid mode.", combat_weapon().tname() );
     }
 
     bool did_aim = false;
