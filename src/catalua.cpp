@@ -44,6 +44,7 @@ constexpr int LUA_API_VERSION = 2;
 #include "fstream_utils.h"
 #include "init.h"
 #include "item_factory.h"
+#include "iuse_actor.h"
 #include "json.h"
 #include "catalua/lua_action_menu.h"
 #include "catalua/lua_reload.h"
@@ -871,9 +872,24 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
                         .get_name = tbl.get_or<sol::function>( "get_name", sol::lua_nil ),
                         .activatable = tbl.get_or( "activatable", true ),
                     };
-                    ifactory.add_actor( std::make_unique<lua_iuse_actor>(
-                                            key,
-                                            std::move( functions ) ) );
+                    const auto add = [&]<typename Actor>() {
+                        ifactory.add_actor( std::make_unique<Actor>( key, std::move( functions ) ) );
+                    };
+                    if( key == "transform" ) {
+                        add.operator()<iuse_transform>();
+                    } else if( key == "delayed_transform" ) {
+                        add.operator()<delayed_transform_iuse>();
+                    } else if( key == "set_transform" ) {
+                        add.operator()<set_transform_iuse>();
+                    } else if( key == "set_transformed" ) {
+                        add.operator()<set_transformed_iuse>();
+                    } else if( key == "place_monster" ) {
+                        add.operator()<place_monster_iuse>();
+                    } else if( key == "firestarter" ) {
+                        add.operator()<firestarter_actor>();
+                    } else {
+                        add.operator()<lua_iuse_actor>();
+                    }
                     break;
                 }
                 default: {

@@ -2,15 +2,21 @@
 
 #include "avatar.h"
 #include "catalua/catalua_coord.h"
+#include "catalua/catalua_impl.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings_utils.h"
+#include "catalua_hooks.h"
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
+#include "game.h"
 #include "item.h"
+#include "itype.h"
 #include "magic/magic.h"
 #include "magic/spellbook_callback.h"
 #include "map/map.h"
 #include "map/submap_load_manager.h"
+#include "monster.h"
+#include "mtype.h"
 #include "overmap/discovery.h"
 #include "overmap/overmap_ui.h"
 #include "overmap/overmapbuffer.h"
@@ -26,6 +32,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,6 +141,28 @@ auto reg_map_methods(sol::state& lua) -> void {
     });
 }
 
+/// The unplaced monster stays owned here. Only its name crosses into the selection prompt.
+auto deploy_monster(item& it, const sol::table& opts) -> monster* {
+    const auto type = opts.get<mtype_id>("type");
+    if (!type.is_valid()) { throw std::invalid_argument("Invalid monster type " + type.str()); }
+    const auto mon = make_shared_fast<monster>(type);
+    mon->init_from_item(it);
+    if (opts.get_or("no_drops", false)) {
+        mon->no_extra_death_drops = true;
+        it.deactivate();
+    }
+    cata::run_hooks("on_creature_spawn", [&](sol::table& params) {
+        params["creature"] = mon.get();
+    });
+    cata::run_hooks("on_monster_spawn", [&](sol::table& params) { params["monster"] = mon.get(); });
+    auto choose = opts.get<sol::protected_function>("choose");
+    auto result = choose(mon->name());
+    check_func_result(result);
+    if (result.get_type() == sol::type::lua_nil) { return nullptr; }
+    return g->place_critter_around(
+        mon, result.get<tripoint_bub_ms>(), opts.get_or("around", false) ? 1 : 0);
+}
+
 } // namespace
 
 auto cata::item_uses_map::reg_game_api(luna::userlib& lib) -> void {
@@ -178,6 +207,23 @@ auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
     luna::set_fx(menu, "query_spells", &query_spells);
 
     auto it = lua.get<sol::usertype<item>>("Item");
+    DOC("Initializes a monster from this item and runs spawn hooks before choosing its tile. Nil on cancellation or failed placement.");
+    DOC_PARAMS(
+        "opts: { type: MonsterTypeId, no_drops: boolean, around: boolean, choose: fun(name: string): TripointBubMs? }");
+    DOC_RETURNS("Monster?");
+    luna::set_fx(it, "deploy_monster", &deploy_monster);
+    auto monster_type = lua.get<sol::usertype<monster>>("Monster");
+    DOC("Ammo slots in loading order, with the compatible rounds in order for each slot.");
+    DOC_RETURNS("{ id: ItypeId, capacity: integer, rounds: ItypeId[] }[]");
+    luna::set_fx(monster_type, "ammo_slots", [](const monster& mon, sol::this_state state) {
+        auto lua = sol::state_view(state);
+        auto slots = lua.create_table();
+        for (const auto& [id, capacity] : mon.type->starting_ammo) {
+            slots.add(lua.create_table_with(
+                "id", itype_id(id), "capacity", capacity, "rounds", mon.ammo_slot_items(id)));
+        }
+        return slots;
+    });
     DOC("Whether this character has used the item before, such as a map or a book.");
     luna::set_fx(it, "is_used_by", [](const item& used, const Character& who) -> bool {
         return used.already_used_by_player(*who.as_player());

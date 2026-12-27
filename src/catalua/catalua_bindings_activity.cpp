@@ -521,6 +521,8 @@ auto reg_item_work(sol::state& lua) -> void {
         luna::set_fx(ut, "find_usable", [](item& it, const std::string& use) -> item* {
             return it.get_usable_item(use);
         });
+        DOC("How quickly sunlight can light a fire here, even for a use with its own internal name.");
+        luna::set_fx(ut, "firestarter_sunlight", &firestarter_actor::sunlight_mod);
         DOC("How well the item can start a fire on a tile: below 1 if it needs the sun and there is little of it. Nil if it cannot start fires.");
         DOC_PARAMS("pos");
         DOC_RETURNS("number?");

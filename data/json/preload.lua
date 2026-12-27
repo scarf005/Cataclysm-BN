@@ -101,6 +101,9 @@ for _, uses in ipairs({
   require("lua/iuse/repair"),
   require("lua/iuse/sewing"),
   require("lua/iuse/furniture"),
+  require("lua/iuse/transform"),
+  require("lua/iuse/deploy_monster"),
+  require("lua/iuse/firestarter"),
 }) do
   for name, use in pairs(uses) do
     game.iuse_functions[name] = use

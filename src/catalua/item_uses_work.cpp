@@ -6,7 +6,11 @@
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
 #include "character.h"
+#include "character_functions.h"
+#include "engine_client/engine_client_presentation.h"
+#include "game.h"
 #include "hsv_color.h"
+#include "inventory.h"
 #include "item.h"
 #include "item/graffiti.h"
 #include "itype.h"
@@ -14,12 +18,17 @@
 #include "map/map.h"
 #include "map_iterator.h"
 #include "math/line.h"
+#include "player.h"
+#include "player_activity.h"
+#include "requirements.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
+#include "weather/weather.h"
 
 #include <array>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -88,6 +97,9 @@ auto visible_part(const map& here, const sol::table& opts) -> std::optional<vpar
 
 auto reg_part_methods(sol::state& lua) -> void {
     auto ut = lua.get<sol::usertype<map>>("Map");
+    DOC("Whether the items on a tile provide at least this much fuel.");
+    DOC_PARAMS("pos: TripointBubMs", "threshold: integer");
+    luna::set_fx(ut, "has_fuel_at", &map::flammable_items_at);
     DOC("The displayed vehicle part, or the roof above an unobstructed tile.");
     DOC_PARAMS("opts: { pos: TripointBubMs, roof: boolean }");
     DOC_RETURNS("{ base: Item, name: string, fg: RGBColor, bg: RGBColor }?");
@@ -110,8 +122,72 @@ auto reg_part_methods(sol::state& lua) -> void {
     });
 }
 
+/// Check the adjacent squares once for all the qualities of a use, including vehicle tools.
+auto missing_qualities(const Character& who, const sol::table& needed) -> std::vector<std::string> {
+    auto nearby = inventory{};
+    nearby.form_from_map(who.bub_pos(), 1, &who, true, true);
+    auto levels = std::map<quality_id, int>{};
+    for (const auto& entry : needed.as<std::vector<sol::table>>()) {
+        levels.emplace(quality_id(entry.get<std::string>("id")), entry.get<int>("amount"));
+    }
+    auto missing = std::vector<std::string>{};
+    for (const auto& [id, level] : levels) {
+        if (!who.has_quality(id, level) && !nearby.has_quality(id, level)) {
+            missing.push_back(id->name.translated() + " " + std::to_string(level));
+        }
+    }
+    return missing;
+}
+
+auto finish_transform(Character& who, const sol::table& opts) -> void {
+    auto& it = opts.get<item&>("item");
+    if (who.is_worn(it)) {
+        who.reset_encumbrance();
+        who.update_bodytemp(get_map(), get_weather());
+        who.on_item_wear(it);
+    }
+    who.inv_update_invlet_cache_with_item(it);
+    get_map().update_lum(it, true);
+    if (opts.get<bool>("active")) {
+        it.activate();
+        engine_client::presentation::record_activation(
+            {.at = who.bub_pos(),
+             .lit = it,
+             .turns = it.get_use("explosion") ? std::optional<int>(it.charges) : std::nullopt});
+    } else {
+        it.deactivate();
+    }
+    it.set_counter(opts.get<int>("countdown"));
+    who.recalc_sight_limits();
+    get_map().invalidate_lightmap_caches();
+}
+
 auto reg_character_methods(sol::state& lua) -> void {
     auto ut = lua.get<sol::usertype<Character>>("Character");
+    luna::set_fx(ut, "can_interface_armor", &character_funcs::can_interface_armor);
+    DOC("Names and levels of the tool qualities missing on the character and adjacent tiles.");
+    DOC_PARAMS("needed: { id: string, amount: integer }[]");
+    luna::set_fx(ut, "missing_adjacent_qualities", &missing_qualities);
+    DOC("Remove light and worn effects before converting an item.");
+    luna::set_fx(ut, "begin_transform", [](Character& who, item& it) {
+        get_map().update_lum(it, false);
+        if (who.is_worn(it)) { who.on_item_takeoff(it); }
+    });
+    DOC("Apply worn effects, light, activation and sight changes after converting an item.");
+    DOC_PARAMS("opts: { item: Item, active: boolean, countdown: integer }");
+    luna::set_fx(ut, "finish_transform", &finish_transform);
+    auto activity = lua.get<sol::usertype<player_activity>>("PlayerActivity");
+    DOC("Remember the tool, tile and initial daylight of ACT_START_FIRE.");
+    DOC_PARAMS("opts: { tool: Item, pos: TripointBubMs }");
+    luna::set_fx(activity, "set_fire_target", [](player_activity& act, const sol::table& opts) {
+        if (act.id() != activity_id("ACT_START_FIRE")) {
+            throw std::invalid_argument("set_fire_target needs an active fire-starting attempt");
+        }
+        const auto pos = opts.get<tripoint_bub_ms>("pos");
+        act.add_tool(&opts.get<item&>("tool"));
+        act.values.push_back(g->natural_light_level(pos.z()));
+        act.placement = bub_to_abs(pos);
+    });
     DOC("The items that the character holds, wears and carries, and those on the ground and in "
         "vehicles up to `radius` tiles away. With a negative radius, only the first.");
     DOC_PARAMS("radius: integer");

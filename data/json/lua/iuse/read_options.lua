@@ -27,6 +27,17 @@ options.with_defaults = function(given, defaults)
   return taken
 end
 
+---Like with_defaults for uses where every numeric option takes whole units.
+---@param given table
+---@param defaults table<string, any>
+options.with_integer_defaults = function(given, defaults)
+  local opts = options.with_defaults(given, defaults)
+  for key, value in pairs(opts) do
+    if type(value) == "number" and math.type(value) ~= "integer" then error(("`%s` must be an integer"):format(key), 0) end
+  end
+  return opts
+end
+
 ---Takes a list or an object that may be missing.
 ---@param given table
 ---@param name string

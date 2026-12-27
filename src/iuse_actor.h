@@ -1,119 +1,75 @@
 #pragma once
 
-#include <climits>
-#include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "calendar.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "color.h"
-#include "coordinates.h"
-#include "enums.h"
 #include "explosion.h"
 #include "game/handling_constants.h"
 #include "iuse.h"
-#include "ret_val.h"
-#include "utils/string_id.h"
-#include "translations.h"
 #include "type_id.h"
 #include "units.h"
 
-class Character;
-class item;
-class npc;
-class npc_template;
-class player;
-struct iteminfo;
-
-enum body_part : int;
-class JsonObject;
-struct furn_t;
 struct itype;
 
-/**
- * Transform an item into a specific type.
- * Optionally activate it.
- * Optionally split it in container and content (like opening a jar).
- *
- * It optionally checks for
- * 1. original item has a minimal amount of charges.
- * 2. player has a minimal amount of "fire" charges and consumes them,
- * 3. if fire is used, checks that the player is not underwater.
- */
-class iuse_transform : public iuse_actor
-{
-    public:
-        /** displayed if player sees transformation with %s replaced by item name */
-        translation msg_transform;
+/// Some Lua uses also supply data to C++ callers, including map loading and monster attacks.
+/// Keep the concrete type when the item factory copies the use for another item.
+template<typename Actor, typename Base = lua_iuse_actor>
+struct typed_lua_use : Base {
+    using Base::Base;
+    auto clone() const -> std::unique_ptr<iuse_actor> override {
+        return std::make_unique<Actor>( static_cast<const Actor &>( *this ) );
+    }
+};
 
-        /** type of the resulting item */
-        itype_id target;
+struct iuse_transform : typed_lua_use<iuse_transform> {
+    using typed_lua_use::typed_lua_use;
+    itype_id target;
+    bool active = false;
+    bool set_timer = false;
+    int ammo_qty = -1;
+    auto load( const JsonObject &obj ) -> void override;
+};
 
-        /** if set transform item to container and place new item (of type @ref target) inside */
-        itype_id container;
+struct delayed_transform_iuse : typed_lua_use<delayed_transform_iuse, iuse_transform> {
+    using typed_lua_use::typed_lua_use;
+    auto time_to_do( const item &it ) const -> int;
+};
 
-        /** if true, ask player how many charges to set ammo of active item to */
-        bool set_timer = false;
+struct set_transform_iuse : typed_lua_use<set_transform_iuse, iuse_transform> {
+    using typed_lua_use::typed_lua_use;
+    std::string flag;
+    auto load( const JsonObject &obj ) -> void override;
+};
 
-        /** if zero or positive set remaining ammo of @ref target to this (after transformation) */
-        int ammo_qty = -1;
+struct set_transformed_iuse : typed_lua_use<set_transformed_iuse, iuse_transform> {
+    using typed_lua_use::typed_lua_use;
+    bool restricted = true;
+    std::string dependencies;
+    auto load( const JsonObject &obj ) -> void override;
+    /// Wearing, removing and losing power bypass the menu's can_use check.
+    auto bypass( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const -> int {
+        return use( p, it, t, pos );
+    }
+};
 
-        /** if this has values, set remaining ammo of @ref target to one of them chosen at random (after transformation) */
-        std::vector<int> random_ammo_qty;
+struct place_monster_iuse : typed_lua_use<place_monster_iuse> {
+    using typed_lua_use::typed_lua_use;
+    mtype_id mtypeid;
+    auto load( const JsonObject &obj ) -> void override;
+};
 
-        /** if positive set transformed item active and start countdown */
-        int countdown = 0;
-
-        /** if both this and ammo_qty are specified then set @ref target to this specific ammo */
-        itype_id ammo_type;
-
-        /** used to set the active property of the transformed @ref target */
-        bool active = false;
-
-        /**does the item requires to be worn to be activable*/
-        bool need_worn = false;
-
-        /**does the item requires to be wielded to be activable*/
-        bool need_wielding = false;
-
-        /**does the item need to be dry to be activable**/
-        bool need_dry = false;
-
-        /** subtracted from @ref Creature::moves when transformation is successful */
-        int moves = 0;
-
-        /** minimum number of fire charges required (if any) for transformation */
-        int need_fire = 0;
-
-        /** displayed if item is in player possession with %s replaced by item name */
-        translation need_fire_msg;
-
-        /** minimum charges (if any) required for transformation */
-        int need_charges = 0;
-
-        /** displayed if item is in player possession with %s replaced by item name */
-        translation need_charges_msg;
-
-        /** charges needed for process of transforming item */
-        int transform_charges = 0;
-
-        /** Tool qualities needed, e.g. "fine bolt turning 1". **/
-        std::map<quality_id, int> qualities_needed;
-
-        iuse_transform( const std::string &type = "transform" ) : iuse_actor( type ) {}
-
-        ~iuse_transform() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-        void finalize( const itype_id &my_item_type ) override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
+struct firestarter_actor : typed_lua_use<firestarter_actor> {
+    using typed_lua_use::typed_lua_use;
+    int moves_cost_fast = 100;
+    bool need_sunlight = false;
+    auto load( const JsonObject &obj ) -> void override;
+    static auto resolve_firestarter_use( player &p, const tripoint_bub_ms &pos ) -> void;
+    static auto sunlight_mod( const tripoint_bub_ms &pos ) -> float;
+    auto light_mod( const tripoint_bub_ms &pos ) const -> float { return need_sunlight ? sunlight_mod( pos ) : 1.0f; }
 };
 
 /**
@@ -161,169 +117,6 @@ class explosion_iuse : public iuse_actor
 
         /** Produces all the explosions from this actor */
         void trigger_explosion( const tripoint_bub_ms &p, Creature *source ) const;
-};
-
-/**
- * This is a @ref iuse_transform that uses the age of the item instead of a counter.
- * The age is calculated from the current turn and the birthday of the item.
- * The player has to activate the item manually, only when the specific
- * age has been reached, it will transform.
- */
-class delayed_transform_iuse : public iuse_transform
-{
-    public:
-        /**
-         * The minimal age of the item (in turns) to allow the transformation.
-         */
-        int transform_age = 0;
-        /**
-         * Message to display when the user activates the item before the
-         * age has been reached.
-         */
-        std::string not_ready_msg;
-
-        /** How much longer (in turns) until the transformation can be done, can be negative. */
-        int time_to_do( const item &it ) const;
-
-        delayed_transform_iuse( const std::string &type = "delayed_transform" ) : iuse_transform( type ) {}
-
-        ~delayed_transform_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * This is a @ref iuse_transform that changes a set of items with a specific flag.
- * The player has to activate the item manually, it will then transform it and
- * everything with the designated flag
- */
-class set_transform_iuse : public iuse_transform
-{
-    public:
-        /**
-         * Whether the object turns things off or on.
-         */
-        bool turn_off;
-
-        /**
-         * Flag string so we know what the heck we're transforming.
-         */
-        std::string flag;
-
-        /** minimum charges (if any) required for transformation */
-        int set_charges = 0;
-
-        /** displayed if item is in player possession with %s replaced by item name */
-        translation set_charges_msg;
-
-        set_transform_iuse( const std::string &type = "set_transform" ) : iuse_transform( type ) {}
-
-        ~set_transform_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * This is a @ref iuse_transform used by items with transform dependencies.
- * The player activates the corresponding set_transform item, which will transform
- * these items. They can't be used by the player normally unless restricted set false.
- */
-class set_transformed_iuse : public iuse_transform
-{
-    public:
-        /**
-         * Whether the object can only be transformed externally.
-         */
-        bool restricted = true;
-
-        /**
-         * String defining flag needed on activating item.
-         */
-        std::string dependencies;
-
-        /** Hack: Bypasses normal checks to transform an item.*/
-        int bypass( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const;
-
-        set_transformed_iuse( const std::string &type = "set_transformed" ) : iuse_transform( type ) {}
-
-        ~set_transformed_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * This iuse contains the logic to transform a robot item into an actual monster on the map.
- */
-class place_monster_iuse : public iuse_actor
-{
-    public:
-        /** The monster type id of the monster to create. */
-        mtype_id mtypeid;
-        /** If true, place the monster at a random square around the player,
-         * otherwise allow the player to select the target square. */
-        bool place_randomly = false;
-        /** How many move points this action takes. */
-        int moves = 100;
-        /** Difficulty of programming the monster (to be friendly). */
-        int difficulty = 0;
-        /** Shown when programming the monster succeeded and it's friendly. Can be empty. */
-        std::string friendly_msg;
-        /** Shown when programming the monster failed and it's hostile. Can be empty. */
-        std::string hostile_msg;
-        /** Skills used to make the monster not hostile when activated. **/
-        std::set<skill_id> skills;
-        /** The monster will be spawned in as a pet. False by default. Can be empty. */
-        bool is_pet = false;
-
-        place_monster_iuse() : iuse_actor( "place_monster" ) { }
-        ~place_monster_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
-/**
- * Starts a fire instantly
- */
-class firestarter_actor : public iuse_actor
-{
-    public:
-        /**
-         * Moves used at start of the action when starting fires with good fuel.
-         */
-        int moves_cost_fast = 100;
-
-        /**
-         * Total moves when starting fires with mediocre fuel.
-         */
-        int moves_cost_slow = 1000;
-
-        /**
-         * Does it need sunlight to be used.
-         */
-        bool need_sunlight = false;
-
-        static bool prep_firestarter_use( const player &p, tripoint_bub_ms &pos );
-        /** Player here isn't const because pyromaniacs gain a mood boost from it */
-        static void resolve_firestarter_use( player &p, const tripoint_bub_ms &pos );
-        /** Modifier on speed - higher is better, 0 means it won't work. */
-        float light_mod( const tripoint_bub_ms &pos ) const;
-        /** Checks quality of fuel on the tile and interpolates move cost based on that. */
-        int moves_cost_by_fuel( const tripoint_bub_ms &pos ) const;
-
-        firestarter_actor( const std::string &type = "firestarter" ) : iuse_actor( type ) {}
-
-        ~firestarter_actor() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        ret_val<bool> can_use( const Character &, const item &, bool,
-                               const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
 };
 
 /**
