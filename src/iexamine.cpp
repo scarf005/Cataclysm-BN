@@ -1,122 +1,55 @@
 #include "iexamine.h"
 
 #include <algorithm>
-#include <array>
-#include <climits>
-#include <cmath>
-#include <cstdlib>
-#include <iterator>
 #include <map>
 #include <memory>
-#include <ranges>
-#include <set>
-#include <type_traits>
 #include <utility>
 
-#include "action.h"
-#include "activity_actor_definitions.h"
 #include "activity/tile_work.h"
-#include "action_time_scale.h"
-// TODO (https://github.com/cataclysmbn/Cataclysm-BN/issues/1612):
-// Remove that include after repair_activity_actor.
 #include "active_tile_data_def.h"
 #include "activity_handlers.h"
-#include "craft/construction_group.h"
 #include "game/map_constants.h"
 #include "item/ammo.h"
 #include "avatar.h"
-#include "avatar_action.h"
 #include "avatar_functions.h"
 #include "bionics.h"
-#include "game/bodypart.h"
-#include "cached_options.h"
 #include "calendar.h"
-#include "cata_utility.h"
-#include "catacharset.h"
 #include "catalua.h"
 #include "character.h"
-#include "character_functions.h"
-#include "color.h"
-#include "construction.h"
-#include "craft/consume_requirements.h"
-#include "construction_partial.h"
-#include "craft_command.h"
 #include "item/cultivated_harvest.h"
-#include "game/damage.h"
-#include "data_vars.h"
 #include "debug.h"
 #include "utils/detached_ptr.h"
-#include "dimension_info.h"
 #include "distribution_grid.h"
-#include "effect.h"
 #include "enums.h"
-#include "event/event.h"
-#include "event/event_bus.h"
 #include "flag.h"
-#include "flat_set.h"
 #include "fluid_grid.h"
-#include "fungal_effects.h"
 #include "game.h"
 #include "game_inventory.h"
-#include "gates.h"
-#include "handle_liquid.h"
-#include "item/harvest.h"
 #include "int_id.h"
-#include "inventory.h"
 #include "item.h"
 #include "item/item_stack.h"
-#include "iuse.h"
-#include "iuse_actor.h"
-#include "math/line.h"
-#include "map/field_type.h"
 #include "map/map.h"
-#include "map/map_selector.h"
 #include "map/mapdata.h"
-#include "map/submap.h"
-#include "map_iterator.h"
-#include "item/material.h"
 #include "messages.h"
-#include "monster.h"
-#include "mtype.h"
-#include "mutation.h"
-#include "npc.h"
 #include "options.h"
 #include "output.h"
-#include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmapbuffer.h"
-#include "pickup.h"
-#include "pimpl.h"
 #include "player.h"
 #include "player_activity.h"
-#include "pldata.h"
-#include "math/point.h"
-#include "recipe.h"
-#include "craft/recipe_dictionary.h"
 #include "relic.h"
-#include "requirements.h"
 #include "rng.h"
-#include "sounds.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
-#include "string_input_popup.h"
-#include "timed_event.h"
 #include "translations.h"
-#include "trap.h"
 #include "ui.h"
-#include "uistate.h"
 #include "units.h"
-#include "units/units_utility.h"
-#include "value_ptr.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
-#include "weather/weather.h"
 #include "game/world_type.h"
 
-static const activity_id ACT_CLEAR_RUBBLE( "ACT_CLEAR_RUBBLE" );
-static const activity_id ACT_CRACKING( "ACT_CRACKING" );
 static const auto ACT_HACKING = activity_id( "ACT_HACKING" );
 static const activity_id ACT_PLANT_SEED( "ACT_PLANT_SEED" );
 
@@ -127,18 +60,11 @@ static const itype_id itype_fertilizer( "fertilizer" );
 
 static const skill_id skill_survival( "survival" );
 
-static const ter_str_id t_dimensional_portal( "t_dimensional_portal" );
-
 static const trait_id trait_ILLITERATE( "ILLITERATE" );
 
 static const bionic_id bio_fingerhack( "bio_fingerhack" );
-static const bionic_id bio_lighter( "bio_lighter" );
-static const bionic_id bio_lockpick( "bio_lockpick" );
-static const bionic_id bio_tools( "bio_tools" );
 
 static const std::string flag_GROWTH_HARVEST( "GROWTH_HARVEST" );
-
-// @TODO maybe make this a property of the item (depend on volume/type)
 
 /**
  * Nothing player can interact with here.

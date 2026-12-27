@@ -1,108 +1,57 @@
 #include "iuse.h"
 #include "item/graffiti.h"
-#include "item/book_scanning.h"
 
-#include "action.h"
-#include "addiction.h"
 #include "action_time_scale.h"
-#include "active_tile_data_def.h"
-#include "activity_actor.h"
 #include "activity_actor_definitions.h"
-#include "animation.h"
 #include "avatar.h"
-#include "bionics.h"
-#include "game/bodypart.h"
 #include "calendar.h"
-#include "cata_utility.h"
 #include "character.h"
 #include "character_functions.h"
-#include "color.h"
 #include "coordinates.h"
 #include "crafting.h"
 #include "creature.h"
-#include "game/damage.h"
 #include "debug.h"
-#include "item/digital_media.h"
-#include "effect.h" // for weed_msg
 #include "enums.h"
 #include "flag.h"
-#include "flat_set.h"
 #include "fstream_utils.h"
 #include "game.h"
-#include "game_constants.h"
-#include "game_inventory.h"
-#include "handle_liquid.h"
 #include "int_id.h"
 #include "inventory.h"
 #include "item.h"
 #include "itype.h"
-#include "iuse_actor.h" // For firestarter
-#include "json.h"
-#include "locations.h"
-#include "map/field.h"
-#include "map/field_type.h"
 #include "map/map.h"
-#include "map/map_selector.h"
 #include "map/mapdata.h"
-#include "map_iterator.h"
 #include "memory_fast.h"
-#include "messages.h"
 #include "monster.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
-#include "npc.h"
 #include "options.h"
-#include "output.h"
 #include "overmap/omdata.h"
-#include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
-#include "pimpl.h"
 #include "player.h"
 #include "player_activity.h"
-#include "pldata.h"
-#include "math/point.h"
 #include "recipe.h"
-#include "craft/consume_requirements.h"
-#include "craft/recipe_dictionary.h"
-#include "input.h"
 #include "requirements.h"
 #include "ret_val.h"
 #include "sounds.h"
-#include "speech.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
 #include "string_input_popup.h"
 #include "utils/string_utils.h"
 #include "text_snippets.h"
 #include "translations.h"
-#include "trap.h"
 #include "type_id.h"
-#include "ui.h"
-#include "units/units_utility.h"
-#include "value_ptr.h"
-#include "vehicle/veh_type.h"
-#include "vehicle/vehicle.h"
-#include "vehicle/vehicle_part.h"
-#include "vehicle/vpart_position.h"
 #include "visitable.h"
-#include "weather/weather.h"
 
 #include <algorithm>
-#include <array>
 #include <exception>
-#include <functional>
-#include <iterator>
-#include <optional>
 #include <ranges>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 static const activity_id ACT_CHOP_PLANKS( "ACT_CHOP_PLANKS" );
-static const auto ACT_DIG = activity_id( "ACT_DIG" );
-static const auto ACT_DIG_CHANNEL = activity_id( "ACT_DIG_CHANNEL" );
 
 static const efftype_id effect_earphones( "earphones" );
 static const efftype_id effect_music( "music" );
@@ -179,8 +128,6 @@ int iuse::good_fishing_spot( const tripoint_bub_ms &pos )
         m_info, _( "You doubt you will catch anything here, best look elsewhere" ) );
     return 0;
 }
-
-void act_vehicle_siphon( vehicle * ); // veh_interact.cpp
 
 static std::string get_music_description()
 {
