@@ -550,6 +550,7 @@ auto overmap::replace_groups( JsonIn &input ) -> void
         next.emplace( project_remain<coords::om>( group.abs_pos ).remainder_tripoint, group );
     } );
     zg.swap( next );
+    ++groups_revision;
 }
 
 void overmap::load_monster_groups( JsonIn &jsin )

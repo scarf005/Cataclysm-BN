@@ -1827,8 +1827,10 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         overmap::unserialize(fin, string_format("overmap terrain %d.%d", loc.x(), loc.y()));
     };
 
+    const auto in_world_buffer = store_eligible;
     const auto saved = g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader);
     if (!saved) { generate(dim_id); }
+    if (in_world_buffer && !store_eligible) { overmap_store::tell_legacy(*this); }
     // Also for a new overmap: the server may hold notes that are not saved yet, and a damaged save
     // can lose an overmap and keep what the character saw of it. After a failed read the document
     // may still be good, so the overmap counts as not loaded and replaces nothing.

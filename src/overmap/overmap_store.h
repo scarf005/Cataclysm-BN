@@ -35,19 +35,29 @@ auto forget_world() -> void;
 /// Drop dimensions unloaded during the transaction once the server accepts changes again.
 auto finish_save() -> void;
 
+/// Tell the player, once for each opened world, that an overmap from before version 30 is in it.
+/// The server cannot take one before the next save has written it anew and the game has loaded it.
+auto tell_legacy(const overmap& om) -> void;
+
 /// Let the server move, signal or drop hordes on these overmaps. Pointers to their groups end.
-/// Each returns false and changes nothing if the server does not own all of them or a save is open.
-/// The caller then applies the rule itself. Game thread only.
-auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps) -> bool;
+///
+/// Each returns the overmaps that the server does not own, and the caller applies the C++ rule to
+/// those only. They are all of them without a server world or in a buffer that is not the one of
+/// its dimension, as in tests, and otherwise the ones that tell_legacy() told about. No group of
+/// the server enters them; it waits outside. Throws while a save is open. Game thread only.
+auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps)
+    -> std::vector<overmap*>;
 /// Every open overmap takes part. Makes the overmap that a nemesis walks into.
-auto advance_nemesis(overmapbuffer& buffer) -> bool;
+auto advance_nemesis(overmapbuffer& buffer) -> std::vector<overmap*>;
 struct signal {
     tripoint_abs_sm at;
     int power = 0;
 };
-auto signal_hordes(const std::vector<overmap*>& maps, const signal& heard) -> bool;
-auto track_nemesis(const std::vector<overmap*>& maps, const tripoint_abs_sm& at) -> bool;
-auto drop_nemesis(const std::vector<overmap*>& maps) -> bool;
+auto signal_hordes(const std::vector<overmap*>& maps, const signal& heard) -> std::vector<overmap*>;
+auto track_nemesis(const std::vector<overmap*>& maps, const tripoint_abs_sm& at)
+    -> std::vector<overmap*>;
+/// Returns nothing if the server dropped one, because only one goes.
+auto drop_nemesis(const std::vector<overmap*>& maps) -> std::vector<overmap*>;
 
 /// Whether the current thread is batching terrain edits on an overmap.
 auto batching() -> bool;

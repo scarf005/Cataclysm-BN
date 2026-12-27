@@ -25,11 +25,15 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <ostream>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -494,6 +498,23 @@ TEST_CASE("the store lets a nemesis follow and drops it", "[overmap][overmap_sto
     CHECK(hunters() == 0);
 }
 
+/// Puts a horde script in place of the ones of the mods.
+struct scripted_hordes {
+    scripted_hordes(const std::string& behaviour, std::function<auto(sol::table)->void> script)
+        : before(game()["horde_behaviours"].get<sol::object>()) {
+        auto scripts = DynamicDataLoader::get_instance().lua->lua.create_table();
+        scripts[behaviour] = std::move(script);
+        game()["horde_behaviours"] = scripts;
+    }
+    scripted_hordes(const scripted_hordes&) = delete;
+    auto operator=(const scripted_hordes&) -> scripted_hordes& = delete;
+    ~scripted_hordes() { game()["horde_behaviours"] = before; }
+    static auto game() -> sol::table {
+        return DynamicDataLoader::get_instance().lua->lua["game"].get<sol::table>();
+    }
+    sol::object before;
+};
+
 /// A mod script chooses the target of a horde that is due. This one also edits the group and makes
 /// another horde, which must survive although the server answers with groups of its own.
 TEST_CASE("the store asks horde scripts for a target", "[overmap][overmap_store][horde][lua]") {
@@ -502,20 +523,15 @@ TEST_CASE("the store asks horde scripts for a target", "[overmap][overmap_store]
     const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
     const auto other = at + point(30, 0);
     const auto target = at + point(0, 40);
-    auto game = DynamicDataLoader::get_instance().lua->lua["game"];
-    const auto before = game["horde_behaviours"].get<sol::object>();
-    const auto restore = on_out_of_scope([&] { game["horde_behaviours"] = before; });
     auto runs = 0;
-    auto scripts = DynamicDataLoader::get_instance().lua->lua.create_table();
-    scripts["test_script"] = [&](sol::table params) {
+    const auto scripts = scripted_hordes("test_script", [&](sol::table params) {
         ++runs;
         params["group"].get<mongroup&>().population = 9;
         auto results = params["results"].get<sol::table>();
         results["target"] = target;
         results["interest"] = 70;
         buffer.create_horde(make_horde({.at = other, .target = other + point(9, 0)}));
-    };
-    game["horde_behaviours"] = scripts;
+    });
     auto due = make_horde({.at = at, .target = at, .behaviour = "test_script"});
     REQUIRE(buffer.create_horde(due) != nullptr);
     buffer.move_hordes();
@@ -530,4 +546,193 @@ TEST_CASE("the store asks horde scripts for a target", "[overmap][overmap_store]
     CHECK(scripted->at(0).at("population") == 9);
     CHECK(scripted->at(0).at("interest") == 70);
     CHECK(scripted->at(0).at("target") == nlohmann::json{target.x(), target.y(), target.z()});
+}
+
+/// A horde script makes a noise, which another request to the server answers while the first one
+/// waits. The hordes that heard it are due no longer or have other keys. The advance must go on,
+/// run the script once for each horde and keep what it changed in the group.
+TEST_CASE("a horde script can make a noise", "[overmap][overmap_store][horde][lua]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
+    // At 8 the hordes with the script turn away and are due no longer.
+    const auto noise = at + point(GENERATE(0, 8), 0);
+    CAPTURE(at, noise);
+    auto runs = 0;
+    const auto scripts = scripted_hordes("test_script", [&](sol::table params) {
+        ++runs;
+        params["group"].get<mongroup&>().population += 100;
+        buffer.signal_hordes(noise, 20);
+    });
+    for (const auto population : {1, 2}) {
+        REQUIRE(
+            buffer.create_horde(make_horde(
+                {.at = at, .target = at, .behaviour = "test_script", .population = population}))
+            != nullptr);
+    }
+    const auto listener = at + point(0, 5);
+    REQUIRE(buffer.create_horde(make_horde({.at = listener, .target = listener + point(90, 0)}))
+            != nullptr);
+    buffer.move_hordes();
+
+    CHECK(runs == 2);
+    CHECK(std::ranges::any_of(server_groups(world.home), [&](const auto& bin) {
+        return bin.at(0).at("population") == 7
+            && bin.at(0).at("target") == nlohmann::json{noise.x(), noise.y(), noise.z()};
+    }));
+    auto populations = std::multiset<int>{};
+    for (const auto& bin : server_groups(world.home)) {
+        for (auto n = size_t{0}; n < bin.at(1).size(); ++n) {
+            populations.insert(bin.at(0).at("population").get<int>());
+        }
+    }
+    CHECK(populations == std::multiset<int>{7, 101, 102});
+    // Both programs have the same groups, also after a save.
+    const auto in_engine = [&] {
+        auto found = std::multiset<int>{};
+        for (auto x = -1; x <= 1; ++x) {
+            for (auto y = -1; y <= 6; ++y) {
+                for (const auto* const group : buffer.groups_at(at + point(x, y))) {
+                    found.insert(group->population);
+                }
+            }
+        }
+        return found;
+    };
+    CHECK(in_engine() == populations);
+    save_all();
+    reopen();
+    CHECK(in_engine() == populations);
+}
+
+/// A decision has no place for a new position. The script must hear so, and nobody moves.
+TEST_CASE("a horde script cannot move its horde", "[overmap][overmap_store][horde][lua]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto script =
+        lua.script(
+               "return function(params) params.group:set_pos(params.pos_abs_sm + PointRelSm.new(5, 0)) end")
+            .get<sol::protected_function>();
+    const auto scripts = scripted_hordes("test_script", [&](sol::table params) {
+        const auto result = script(params);
+        if (!result.valid()) { throw std::runtime_error(result.get<sol::error>().what()); }
+    });
+    REQUIRE(buffer.create_horde(make_horde({.at = at, .target = at, .behaviour = "test_script"}))
+            != nullptr);
+    CHECK_THROWS_WITH(buffer.move_hordes(), Catch::Contains("called set_pos"));
+    REQUIRE(buffer.groups_at(at).size() == 1);
+    const auto groups = server_groups(world.home);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups.at(0).at(1).at(0).at(0) == at.x());
+}
+
+/// The server refuses the advance because of one bad horde. The strays that could have joined are
+/// still stored, once.
+TEST_CASE("a refused advance keeps the strays", "[overmap][overmap_store][horde]") {
+    const auto wandering = override_option("WANDER_SPAWNS", "true");
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto local = tripoint_om_sm(120, 120, 0);
+    auto critter =
+        monster(mtype_id("mon_zombie"),
+                abs_to_bub(project_to<coords::ms>(project_combine(world.home, local))));
+    critter.set_horde_attraction(MHA_ALWAYS);
+    auto& stored = *buffer.get(world.home).monster_map;
+    stored.emplace(local, critter);
+    const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
+    auto bad = make_horde({.at = at, .target = at + point(5, 0)});
+    bad.target.z() = 99;
+    REQUIRE(buffer.create_horde(bad) != nullptr);
+    CHECK_THROWS_WITH(buffer.move_hordes(), Catch::Contains("invalid group level"));
+    CHECK(stored.size() == 1);
+    CHECK(buffer.groups_at(project_combine(world.home, local)).empty());
+
+    buffer.groups_at(at).front()->target.z() = 0;
+    buffer.move_hordes();
+    CHECK(stored.empty());
+    CHECK(buffer.groups_at(project_combine(world.home, local)).size() == 1);
+}
+
+/// While a save is open the server takes no change. The engine must not change its own copy
+/// instead, as that part of the world would be missing from the save.
+TEST_CASE("hordes refuse to change during a save", "[overmap][overmap_store][horde][save]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
+    REQUIRE(buffer.create_horde(make_horde({.at = at, .target = at + point(9, 0)})) != nullptr);
+    REQUIRE(
+        buffer.create_horde(
+            make_horde({.at = at, .target = at + point(9, 0), .behaviour = "nemesis"}))
+        != nullptr);
+    auto& active = *g->get_active_world();
+    active.start_save_tx();
+    const auto abort = on_out_of_scope([&] { active.rollback_save_tx(); });
+    const auto refused = Catch::Contains("while a save is open");
+    CHECK_THROWS_WITH(buffer.signal_hordes(at, 9), refused);
+    CHECK_THROWS_WITH(buffer.move_hordes(), refused);
+    CHECK_THROWS_WITH(buffer.signal_nemesis(at), refused);
+    CHECK_THROWS_WITH(buffer.move_nemesis(), refused);
+    CHECK_THROWS_WITH(buffer.remove_nemesis(), refused);
+    const auto groups = buffer.groups_at(at);
+    REQUIRE(groups.size() == 2);
+    for (const auto* const group : groups) {
+        CHECK(group->target == at + point(9, 0));
+        CHECK(group->interest == 100);
+    }
+}
+
+/// The neighbour is from an older version, which the server cannot open. The player hears of it,
+/// its hordes still react, and the server keeps the hordes of the overmap next to it.
+TEST_CASE(
+    "an old overmap leaves the others to the server", "[overmap][overmap_store][horde][save]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    auto text = std::string{};
+    save_empty(world.east);
+    REQUIRE(g->get_active_world()->read_overmap("", world.east, [&](std::istream& in) {
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }));
+    const auto header = std::string("# version ");
+    REQUIRE(text.starts_with(header));
+    text.replace(0, text.find('\n'), header + "29");
+    REQUIRE(g->get_active_world()->write_overmap("", world.east, [&](std::ostream& out) {
+        out << text;
+    }));
+
+    auto told = std::vector<std::string>{};
+    calculation::watch_messages([&](const std::string& message) { told.push_back(message); });
+    const auto stop = on_out_of_scope([] { calculation::watch_messages({}); });
+    REQUIRE_FALSE(buffer.get(world.east).failed_to_load());
+    REQUIRE(told.size() == 1);
+    CHECK(told.front().find("older version") != std::string::npos);
+    CHECK_THROWS(server_groups(world.east));
+
+    const auto far = world.edge + point(100, 0);
+    for (const auto& at : {world.edge, world.beyond}) {
+        REQUIRE(buffer.create_horde(make_horde({.at = at, .target = far})) != nullptr);
+        buffer.groups_at(at).front()->interest = 15;
+    }
+    const auto noise = world.edge + point(0, 1);
+    buffer.signal_hordes(noise, 9);
+    const auto groups = server_groups(world.home);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups.at(0).at(0).at("target").at(0) == noise.x());
+    REQUIRE(buffer.groups_at(world.beyond).size() == 1);
+    CHECK(buffer.groups_at(world.beyond).front()->target == noise);
+
+    // A horde of the server waits at the border until the old overmap is up to date.
+    buffer.groups_at(world.edge).front()->target = far;
+    world.leave(world.edge, [&] { buffer.move_hordes(); });
+    const auto waiting = server_groups(world.home);
+    REQUIRE(waiting.size() == 1);
+    CHECK(waiting.at(0).at(1).at(0).at(0).get<int>() > world.edge.x());
+    save_all();
+    reopen();
+    buffer.get(world.home);
+    CHECK(told.size() == 1);
+    buffer.move_hordes();
+    CHECK(server_groups(world.home).empty());
+    CHECK_FALSE(server_groups(world.east).empty());
 }

@@ -4,6 +4,7 @@
 #include <map>
 
 #if defined(__unix__) || defined(__APPLE__)
+#    include "activity_handlers.h"
 #    include "avatar.h"
 #    include "cached_options.h"
 #    include "calendar.h"
@@ -52,6 +53,7 @@
 #    include "overmap/overmapbuffer.h"
 #    include "overmap/overmapbuffer_registry.h"
 #    include "overmap/simple_pathfinding.h"
+#    include "player_activity.h"
 #    include "rot.h"
 #    include "scenario.h"
 #    include "state_helpers.h"
@@ -195,8 +197,7 @@ private:
             // Every overmap that opens asks for its notes and registers with the store, and the
             // game shows land by itself. The scripts are about other requests.
             const auto reply =
-                method == "exp.calc.hello"
-                    ? line_of(request, {{"result", {{"version", 1}}}})
+                method == "exp.calc.hello" ? line_of(request, {{"result", {{"version", 1}}}})
                 : method == "notes.read"
                     ? line_of(request,
                               {{"result",
@@ -205,8 +206,7 @@ private:
                                  {"explored", no_marks},
                                  {"visible", no_marks},
                                  {"path", no_marks}}}})
-                : method == "notes.discover"
-                    ? on_discover(request)
+                : method == "notes.discover" ? on_discover(request)
                 : method.starts_with("overmaps.")
                     ? line_of(request, {{"result", json::object()}})
                     : answer(request, tell);
@@ -1701,12 +1701,12 @@ TEST_CASE("the server chooses weighted walks on the overmap", "[calculation][ove
     }
 }
 
-/// Auto-travel delegates leg advancement and waypoint calculation to exp-server (`overmap.travel/1`).
+/// Auto-travel delegates leg advancement and waypoint calculation to exp-server
+/// (`overmap.travel/1`).
 TEST_CASE("the server advances overmap travel legs", "[calculation][overmap][walk]") {
     clear_all_state();
     auto route = std::vector<tripoint_abs_omt>{
-        tripoint_abs_omt(-287, 214, 0),
-        tripoint_abs_omt(-288, 214, 0),
+        tripoint_abs_omt(-287, 214, 0), tripoint_abs_omt(-288, 214, 0),
         tripoint_abs_omt(-289, 214, 0)};
 
     // First leg from start OMT targets the near edge of the intermediate OMT.
@@ -1720,8 +1720,9 @@ TEST_CASE("the server advances overmap travel legs", "[calculation][overmap][wal
     CHECK_FALSE(first->arrived);
     REQUIRE(first->target.has_value());
     CHECK(*first->target == tripoint_abs_ms(-6912, 5148, 0));
-    CHECK(route == std::vector<tripoint_abs_omt>{
-                       tripoint_abs_omt(-287, 214, 0), tripoint_abs_omt(-288, 214, 0)});
+    CHECK(route
+          == std::vector<
+              tripoint_abs_omt>{tripoint_abs_omt(-287, 214, 0), tripoint_abs_omt(-288, 214, 0)});
 
     // Second leg from the intermediate edge targets the centre of the final OMT.
     const auto second = overmap_walk::advance_travel({
@@ -1747,6 +1748,82 @@ TEST_CASE("the server advances overmap travel legs", "[calculation][overmap][wal
     CHECK(done->arrived);
     CHECK_FALSE(done->target.has_value());
     CHECK(route.empty());
+}
+
+namespace {
+/// The avatar in the middle of a square, with a route of two more squares and a wall on the tile
+/// where it would enter the next one. It then walks to the first free tile around the wall, which
+/// is still in its own square.
+struct blocked_entry {
+    explicit blocked_entry(const point& direction) {
+        clear_all_state();
+        auto& you = get_avatar();
+        home = you.abs_omt_pos();
+        you.setpos(abs_to_bub(midpoint(project_bounds<coords::ms>(home))));
+        next = home + direction;
+        final = next + direction;
+        you.omt_path = {final, next, home};
+        const auto entry = clamp(you.abs_pos(), project_bounds<coords::ms>(next));
+        REQUIRE(get_map().ter_set(abs_to_bub(entry), ter_id("t_wall")));
+    }
+    static auto start_leg() -> void {
+        auto travel = player_activity(activity_id("ACT_TRAVELLING"));
+        activity_handlers::travel_do_turn(&travel, &get_avatar());
+    }
+    static auto walk_leg() -> void {
+        auto& you = get_avatar();
+        REQUIRE_FALSE(you.get_auto_move_route().empty());
+        you.setpos(you.get_auto_move_route().back());
+        you.clear_destination();
+    }
+    tripoint_abs_omt home;
+    tripoint_abs_omt next;
+    tripoint_abs_omt final;
+};
+} // namespace
+
+/// The first leg ends on the free tile in the own square. The next request must say that the leg is
+/// done, as the place alone does not tell the server so.
+TEST_CASE("a leg that ends beside a blocked entry is done", "[calculation][overmap][walk]") {
+    const auto direction = GENERATE(point_east, point_south);
+    CAPTURE(direction);
+    const auto way = blocked_entry(direction);
+    auto& you = get_avatar();
+    way.start_leg();
+    way.walk_leg();
+    REQUIRE(you.abs_omt_pos() == way.home);
+    const auto end = you.abs_pos();
+
+    auto asked = std::vector<json>{};
+    {
+        const auto server = scripted_server([&](const json& request) {
+            if (request.at("method") == "overmap.travel/1") {
+                asked.push_back(request.at("params"));
+            }
+            return line_of(request, {{"result", {{"status", "arrived"}, {"route", json::array()}}}});
+        });
+        way.start_leg();
+    }
+    REQUIRE(asked.size() == 1);
+    CHECK(asked.front().at("position") == json{end.x(), end.y(), end.z()});
+    CHECK(asked.front().at("leg_done") == true);
+    CHECK(asked.front().at("route").size() == 2);
+}
+
+/// exp-server sends the avatar on to the last square, and not back to the wall.
+TEST_CASE("travel passes a blocked entry", "[calculation][overmap][walk]") {
+    const auto direction = GENERATE(point_east, point_south);
+    CAPTURE(direction);
+    const auto way = blocked_entry(direction);
+    auto& you = get_avatar();
+    way.start_leg();
+    REQUIRE(you.omt_path == std::vector<tripoint_abs_omt>{way.final, way.next});
+    way.walk_leg();
+    REQUIRE(you.abs_omt_pos() == way.home);
+    way.start_leg();
+    REQUIRE(you.omt_path == std::vector<tripoint_abs_omt>{way.final});
+    way.walk_leg();
+    CHECK(you.abs_omt_pos() == way.final);
 }
 
 /// Someone who comes back after years tells a change of morale for each half hour away. All went in

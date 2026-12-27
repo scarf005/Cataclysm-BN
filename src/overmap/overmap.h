@@ -400,6 +400,9 @@ private:
     mutable std::optional<std::uint64_t> store_session;
     mutable bool store_registered = false;
     mutable bool groups_dirty = false;
+    /// Rises whenever the server and the engine exchange the groups, which also ends
+    /// `groups_dirty`.
+    mutable std::uint64_t groups_revision = 0;
     mutable std::vector<std::pair<tripoint_om_omt, oter_id>> pending_tiles;
     auto register_store(bool saved) const -> void;
     auto prepare_store() const -> bool;

@@ -11,6 +11,8 @@
 #include "mtype.h"
 #include "type_id.h"
 
+#include <stdexcept>
+
 namespace horde_rules {
 namespace {
 const auto effect_pet = efftype_id("pet");
@@ -36,6 +38,8 @@ auto has_script(const std::string& behaviour) -> bool { return find_script(behav
 auto run_script(mongroup& group) -> choice {
     const auto script = find_script(group.horde_behaviour);
     if (!script) { return {}; }
+    const auto at = group.abs_pos;
+    const auto behaviour = group.horde_behaviour;
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     auto params = lua.create_table();
     auto results = lua.create_table();
@@ -47,6 +51,11 @@ auto run_script(mongroup& group) -> choice {
 
     auto res = (*script)(params);
     check_func_result(res);
+    if (group.abs_pos != at) {
+        throw std::runtime_error(
+            "The horde script `" + behaviour
+            + "` called set_pos, which a horde script cannot do. Return a target instead.");
+    }
 
     auto chosen = choice{};
     if (const auto target = results.get<sol::optional<tripoint_abs_sm>>("target")) {

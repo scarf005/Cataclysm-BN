@@ -18,7 +18,8 @@ struct choice {
 
 /// Whether a mod registered a function in `game.horde_behaviours`.
 auto has_script(const std::string& behaviour) -> bool;
-/// Let the script of its behaviour choose a new target. It can also edit the group.
+/// Let the script of its behaviour choose a new target. It can also edit the group, but not move
+/// it: a horde only walks. Throws if the script calls `set_pos`.
 auto run_script(mongroup& group) -> choice;
 
 /// Whether a stored monster on level 0 can join a horde at all.
