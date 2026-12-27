@@ -46,6 +46,7 @@
 #include "panels.h"
 #include "pickup_token.h"
 #include "player_activity.h"
+#include "profession.h"
 #include "profile.h"
 #include "translations.h"
 #include "trap.h"
@@ -79,6 +80,7 @@
 static const auto itype_corpse = itype_id("corpse");
 static const auto trait_INATTENTIVE = trait_id("INATTENTIVE");
 static const auto flag_PULPED = flag_id("PULPED");
+static const auto flag_auto_wield = flag_id("auto_wield");
 
 namespace engine_client::world {
 namespace {
@@ -1442,12 +1444,40 @@ auto capture_avatar(const capture_source& source) -> avatar_value {
 
 } // namespace
 
-auto creation_preview(const avatar& you) -> component {
+namespace {
+
+/// The layers `job` will add to `you`, as the native character preview dresses its stand-in.
+auto job_overlays(const avatar& you, const profession& job, look_cache& looks)
+    -> std::vector<look> {
+    auto dressed = avatar{};
+    dressed.male = you.male;
+    for (const auto& bio : job.CBMs()) {
+        if (!you.has_bionic(bio)) { dressed.add_bionic(bio); }
+    }
+    auto wielded = std::vector<itype_id>{};
+    for (auto& item : job.items(you.male, you.get_mutations())) {
+        if (item->has_flag(flag_auto_wield)) {
+            wielded.push_back(item->typeId());
+        } else if (item->is_armor() && you.can_wear(*item).success()) {
+            dressed.wear_item(std::move(item), false);
+        }
+    }
+    auto layers = overlays_of(dressed, looks);
+    for (const auto& id : wielded) {
+        layers.push_back(looks.overlay("wielded_" + id.str(), you.male));
+    }
+    return layers;
+}
+
+} // namespace
+
+auto creation_preview(const avatar& you, const profession& job) -> component {
     auto cache = look_cache{};
     auto body = creature_look(you, "avatar", "avatar");
     auto cell = grid_cell{.id = "newchar:avatar", .glyph = body.glyph, .color = body.color};
     auto layers = overlays_of(you, cache);
     layers.insert(layers.begin(), std::move(body));
+    std::ranges::move(job_overlays(you, job, cache), std::back_inserter(layers));
     for (auto i = 0; i < std::ssize(layers); ++i) { cell.looks.push_back(i); }
     auto grid = grid_body{.cols = 1, .rows = 1, .looks = std::move(layers)};
     grid.cells.push_back(std::move(cell));

@@ -397,6 +397,7 @@ TEST_CASE(
     auto stage = 0;
     auto points = std::string{};
     auto made = true;
+    auto highlighted = false;
     open_stack(
         [&] { made = you.create(character_type::CUSTOM); },
         [&](const snapshot_t& snapshot, const ec::screen_view& screen) {
@@ -424,8 +425,28 @@ TEST_CASE(
                     REQUIRE(you.has_trait(trait_id("test_choice_shared")));
                     points = stat_value(screen, "newchar", "trait_points");
                     return run_action("NEXT_TAB");
-                case 3:
+                case 3: {
+                    // The preview wears the kit of the job under the cursor, before it is taken.
+                    const auto wears_hat = [&] {
+                        const auto* preview = ec::find_component(*screen.root, "newchar:preview");
+                        REQUIRE(preview != nullptr);
+                        return std::ranges::any_of(
+                            std::get<ec::grid_body>(preview->body).looks, [](const ec::look& look) {
+                                return look.tile && look.tile->ends_with("worn_hat_hard");
+                            });
+                    };
+                    if (!highlighted) {
+                        CHECK_FALSE(wears_hat());
+                        highlighted = true;
+                        --stage;
+                        return invoke_event(
+                            screen, "newchar:profession_pick",
+                            {.row = "profession:test_choice_dressed"});
+                    }
+                    CHECK(wears_hat());
+                    CHECK(you.prof != profession_id("test_choice_dressed"));
                     return pick("profession", "test_choice_job_perk");
+                }
                 case 4:
                     REQUIRE(you.has_perk(perk));
                     return pick("profession", "test_shared_trait");
@@ -458,6 +479,7 @@ TEST_CASE(
                     CHECK(you.has_trait(trait_id("test_choice_first")));
                     return run_action("NEXT_TAB");
                 case 11:
+                    REQUIRE(ec::find_component(*screen.root, "newchar:preview") != nullptr);
                     REQUIRE_FALSE(
                         bionic_id("test_choice_storage")->description.translated().empty());
                     CHECK(

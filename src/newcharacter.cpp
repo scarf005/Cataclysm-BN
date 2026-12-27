@@ -243,6 +243,8 @@ struct creation_view_options {
     std::vector<ec::denial> denials = {};
     std::string focus_component = {};
     std::string focus_row = {};
+    /// The job under the cursor, which the preview wears in place of the taken one.
+    const profession *preview_job = nullptr;
 };
 
 /// A tab of character creation under the tab bar, with the points left in each pool as stats. The
@@ -268,10 +270,13 @@ auto creation_view( const avatar &u, creation_view_options options ) -> ec::scre
     auto entries = tabs | std::views::transform( [&]( const creation_tab & tab ) {
         return ec::tab_entry{ .id = tab.id, .label = tab.label, .selected = tab.id == options.tab };
     } ) | std::ranges::to<std::vector>();
-    if( options.tab == "traits" || options.tab == "overview" ) {
+    // The tabs whose native screen draws the character.
+    constexpr auto drawn = std::array{ "profession", "traits", "bionics", "overview" };
+    if( std::ranges::contains( drawn, options.tab ) ) {
+        const auto &job = options.preview_job != nullptr ? *options.preview_job : *u.prof;
         options.content = ec::split( {
             .id = "newchar:appearance", .active = options.content.id,
-            .children = ec::children_of( std::move( options.content ), ec::world::creation_preview( u ) ),
+            .children = ec::children_of( std::move( options.content ), ec::world::creation_preview( u, job ) ),
         } );
     }
     return {
@@ -1984,6 +1989,7 @@ tab_direction set_profession( avatar &u, points_left &points,
                 filter_affordance( "newchar:profession_filter", ctxt.get_action_name( "FILTER" ), filterstring ),
             },
             .focus_component = list, .focus_row = valid ? profession_row_id( sorted_profs[cur_id] ) : std::string{},
+            .preview_job = valid ? &sorted_profs[cur_id].obj() : nullptr,
         } );
     }
                                                                  } );
