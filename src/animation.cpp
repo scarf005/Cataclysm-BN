@@ -1,35 +1,23 @@
 #include "animation.h"
-#include "engine_client/protocol_engine.h"
 #include "engine_client/engine_client_presentation.h"
 
 #include "avatar.h"
-#include "cached_options.h"
-#include "character.h"
 #include "coordinates.h"
 #include "cursesdef.h"
 #include "enums.h"
 #include "game.h"
 #include "game_constants.h"
 #include "map_memory.h"
-#include "math/line.h"
 #include "map/map.h"
 #include "map/mapdata.h"
-#include "monster.h"
-#include "mtype.h"
-#include "options.h"
 #include "output.h"
 #include "math/point.h"
-#include "popup.h"
-#include "utils/posix_time.h"
-#include "ranged.h"
 #include "translations.h"
 #include "travel/travel_destination.h"
 #include "type_id.h"
-#include "ui_manager.h"
 #include "weather/weather.h"
 
 #include <algorithm>
-#include <list>
 #include <map>
 #include <optional>
 #include <string>
@@ -50,85 +38,6 @@ auto has_memorized_terrain_at( avatar &you, map &/*here*/, const tripoint_bub_ms
            ter_str_id( you.get_memorized_tile( abs_target ).tile ).is_valid();
 }
 
-class basic_animation
-{
-    public:
-        explicit basic_animation( const int scale ) :
-            delay( static_cast<size_t>( get_option<int>( "ANIMATION_DELAY" ) ) * scale * 1000000L ) {
-        }
-
-        void popup() const {
-            static_popup popup;
-            popup
-            .wait_message( "%s", _( "Hang on a bit…" ) )
-            .on_top( true );
-        }
-        void draw() const {
-            g->invalidate_main_ui_adaptor();
-            ui_manager::redraw_invalidated();
-            refresh_display();
-        }
-        void progress( bool draw_popup = true ) const {
-            if( draw_popup ) { popup(); }
-            draw();
-
-            // NOLINTNEXTLINE(cata-no-long): timespec uses long int
-            long int remain = delay;
-            while( remain > 0 ) {
-                // NOLINTNEXTLINE(cata-no-long): timespec uses long int
-                long int do_sleep = std::min( remain, 100'000'000L );
-                timespec to_sleep = timespec { 0, do_sleep };
-                nanosleep( &to_sleep, nullptr );
-                inp_mngr.pump_events();
-                remain -= do_sleep;
-            }
-        }
-
-    private:
-        // NOLINTNEXTLINE(cata-no-long): timespec uses long int
-        long int delay;
-};
-
-class explosion_animation : public basic_animation
-{
-    public:
-        explosion_animation() :
-            basic_animation( EXPLOSION_MULTIPLIER ) {
-        }
-};
-
-class bullet_animation : public basic_animation
-{
-    public:
-        bullet_animation() : basic_animation( 1 ) {
-        }
-};
-
-class wave_animation : public basic_animation
-{
-    public:
-        wave_animation() : basic_animation( 1 ) {
-        }
-};
-
-bool is_point_visible( const tripoint_bub_ms &p, int margin = 0 )
-{
-    return g->is_in_viewport( p, margin ) && g->u.sees( p );
-}
-
-bool is_radius_visible( const tripoint_bub_ms &center, int radius )
-{
-    return is_point_visible( center, -radius );
-}
-
-bool is_layer_visible( const std::map<tripoint_bub_ms, explosion_tile> &layer )
-{
-    return std::ranges::any_of( layer,
-    []( const std::pair<tripoint_bub_ms, explosion_tile> &element ) {
-        return is_point_visible( element.first );
-    } );
-}
-
 // Convert p to screen position relative to u's current position and view
 tripoint_rel_ms relative_view_pos( const avatar &u, const tripoint_bub_ms &p ) noexcept
 {
@@ -141,447 +50,26 @@ tripoint_rel_ms relative_view_pos( const game &g, const tripoint_bub_ms &p ) noe
     return p - g.ter_view_p + point( POSX, POSY );
 }
 
-void draw_explosion_curses( game &g, const tripoint_bub_ms &center, const int r,
-                            const nc_color &col )
-{
-    if( !is_radius_visible( center, r ) ) {
-        return;
-    }
-    // TODO: Make it look different from above/below
-    const auto p = relative_view_pos( g.u, center );
-
-    explosion_animation anim;
-
-    int frame = 0;
-    shared_ptr_fast<game::draw_callback_t> explosion_cb =
-    make_shared_fast<game::draw_callback_t>( [&]() {
-        if( r == 0 ) {
-            mvwputch( g.w_terrain, point( p.y(), p.x() ), col, '*' );
-        }
-
-        for( int i = 1; i <= frame; ++i ) {
-            // corner: top left
-            mvwputch( g.w_terrain, p.xy().raw() + point( -i, -i ), col, '/' );
-            // corner: top right
-            mvwputch( g.w_terrain, p.xy().raw() + point( i, -i ), col, '\\' );
-            // corner: bottom left
-            mvwputch( g.w_terrain, p.xy().raw() + point( -i, i ), col, '\\' );
-            // corner: bottom right
-            mvwputch( g.w_terrain, p.xy().raw() + point( i, i ), col, '/' );
-            for( int j = 1 - i; j < 0 + i; j++ ) {
-                // edge: top
-                mvwputch( g.w_terrain, p.xy().raw() + point( j, -i ), col, '-' );
-                // edge: bottom
-                mvwputch( g.w_terrain, p.xy().raw() + point( j, i ), col, '-' );
-                // edge: left
-                mvwputch( g.w_terrain, p.xy().raw() + point( -i, j ), col, '|' );
-                // edge: right
-                mvwputch( g.w_terrain, p.xy().raw() + point( i, j ), col, '|' );
-            }
-        }
-    } );
-    g.add_draw_callback( explosion_cb );
-
-    for( frame = 1; frame <= r; ++frame ) {
-        anim.progress();
-    }
-}
-
-constexpr explosion_neighbors operator | ( explosion_neighbors lhs, explosion_neighbors rhs )
-{
-    return static_cast<explosion_neighbors>( static_cast< int >( lhs ) | static_cast< int >( rhs ) );
-}
-
-constexpr explosion_neighbors operator ^ ( explosion_neighbors lhs, explosion_neighbors rhs )
-{
-    return static_cast<explosion_neighbors>( static_cast< int >( lhs ) ^ static_cast< int >( rhs ) );
-}
-
-void draw_custom_explosion_curses( game &g,
-                                   const std::list< std::map<tripoint_bub_ms, explosion_tile> > &layers )
-{
-    // calculate screen offset relative to player + view offset position
-    const auto center = g.u.bub_pos() + g.u.view_offset;
-    const tripoint topleft( center.x() - ( getmaxx( g.w_terrain ) / 2 ),
-                            center.y() - ( getmaxy( g.w_terrain ) / 2 ), 0 );
-
-    explosion_animation anim;
-
-    auto last_layer_it = layers.begin();
-    shared_ptr_fast<game::draw_callback_t> explosion_cb =
-    make_shared_fast<game::draw_callback_t>( [&]() {
-        for( auto it = layers.begin(); it != std::next( last_layer_it ); ++it ) {
-            for( const auto &pr : *it ) {
-                // update tripoint in relation to top left corner of curses window
-                // mvwputch already filters out of bounds coordinates
-                const auto p = pr.first - topleft;
-                const explosion_neighbors ngh = pr.second.neighborhood;
-                const nc_color col = pr.second.color;
-
-                switch( ngh ) {
-                    // '^', 'v', '<', '>'
-                    case N_NORTH:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '^' );
-                        break;
-                    case N_SOUTH:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, 'v' );
-                        break;
-                    case N_WEST:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '<' );
-                        break;
-                    case N_EAST:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '>' );
-                        break;
-                    // '|' and '-'
-                    case N_NORTH | N_SOUTH:
-                    case N_NORTH | N_SOUTH | N_WEST:
-                    case N_NORTH | N_SOUTH | N_EAST:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '|' );
-                        break;
-                    case N_WEST | N_EAST:
-                    case N_WEST | N_EAST | N_NORTH:
-                    case N_WEST | N_EAST | N_SOUTH:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '-' );
-                        break;
-                    // '/' and '\'
-                    case N_NORTH | N_WEST:
-                    case N_SOUTH | N_EAST:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '/' );
-                        break;
-                    case N_SOUTH | N_WEST:
-                    case N_NORTH | N_EAST:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '\\' );
-                        break;
-                    case N_NO_NEIGHBORS:
-                        mvwputch( g.w_terrain, p.xy().raw(), col, '*' );
-                        break;
-                    case N_WEST | N_EAST | N_NORTH | N_SOUTH:
-                        break;
-                }
-            }
-        }
-    } );
-    g.add_draw_callback( explosion_cb );
-
-    for( last_layer_it = layers.begin(); last_layer_it != layers.end(); ++last_layer_it ) {
-        if( is_layer_visible( *last_layer_it ) ) {
-            anim.progress();
-        }
-    }
-}
-
-[[maybe_unused]]
-auto get_bullet_dir( const std::vector<tripoint_bub_ms> &trajectory, size_t i ) -> direction
-{
-    return i == 0 && trajectory.size() > 1 ?
-           direction_from( trajectory[i], trajectory[i + 1] ) :
-           ( i >= 1 && i < trajectory.size() ) ?
-           direction_from( trajectory[i - 1], trajectory[i] ) :
-           direction::NORTH;
-}
-
-[[maybe_unused]] auto get_bullet_rotation( direction dir ) -> int
-{
-    switch( dir ) {
-        case direction::NORTH:
-            return 0;
-        case direction::NORTHEAST:
-            return 5;
-        case direction::EAST:
-            return 3;
-        case direction::SOUTHEAST:
-            return 8;
-        case direction::SOUTH:
-            return 2;
-        case direction::SOUTHWEST:
-            return 7;
-        case direction::WEST:
-            return 1;
-        case direction::NORTHWEST:
-            return 6;
-        default:
-            return 0;
-    }
-}
-
 } // namespace
 
 void explosion_handler::draw_explosion( const tripoint_bub_ms &p, const int r, const nc_color &col,
                                         const std::string &name )
 {
-    if( protocol_engine() ) { engine_client::presentation::record_explosion( { .at = p, .radius = r, .color = col, .tile = name } ); return; }
-    draw_explosion_curses( *g, p, r, col );
+    engine_client::presentation::record_explosion( { .at = p, .radius = r, .color = col, .tile = name } );
 }
 
 void explosion_handler::draw_custom_explosion( const tripoint_bub_ms &p,
         const std::map<tripoint_bub_ms, nc_color> &all_area,
         const std::string &exp_name )
 {
-    if( protocol_engine() ) { engine_client::presentation::record_custom_explosion( p, all_area, exp_name ); return; }
-    ( void )exp_name;
-    if( test_mode ) {
-        // avoid segfault from null tilecontext in tests
-        return;
-    }
-
-    constexpr explosion_neighbors all_neighbors = N_NORTH | N_SOUTH | N_WEST | N_EAST;
-    // We will "shell" the explosion area
-    // Each phase will strip a single layer of points
-    // A layer contains all points that have less than 4 neighbors in cardinal directions
-    // Layers will first be generated, then drawn in inverse order
-
-    // Start by getting rid of everything except current z-level
-    std::map<tripoint_bub_ms, explosion_tile> neighbors;
-    for( const auto &pr : all_area ) {
-        const tripoint_rel_ms relative_point = relative_view_pos( g->u, pr.first );
-        if( relative_point.z() == 0 ) {
-            neighbors[pr.first] = explosion_tile{ N_NO_NEIGHBORS, pr.second };
-        }
-    }
-
-    // Searches for a neighbor, sets the neighborhood flag on current point and on the neighbor
-    const auto set_neighbors = [&]( const tripoint_bub_ms & pos,
-                                    explosion_neighbors & ngh,
-                                    explosion_neighbors here,
-    explosion_neighbors there ) {
-        if( ( ngh & here ) == N_NO_NEIGHBORS ) {
-            auto other = neighbors.find( pos );
-            if( other != neighbors.end() ) {
-                ngh = ngh | here;
-                other->second.neighborhood = other->second.neighborhood | there;
-            }
-        }
-    };
-
-    // If the point we are about to remove has a neighbor in a given direction
-    // unset that neighbor's flag that our current point is its neighbor
-    const auto unset_neighbor = [&]( const tripoint_bub_ms & pos,
-                                     const explosion_neighbors ngh,
-                                     explosion_neighbors here,
-    explosion_neighbors there ) {
-        if( ( ngh & here ) != N_NO_NEIGHBORS ) {
-            auto other = neighbors.find( pos );
-            if( other != neighbors.end() ) {
-                other->second.neighborhood = ( other->second.neighborhood | there ) ^ there;
-            }
-        }
-    };
-
-    // Find all neighborhoods
-    for( auto &pr : neighbors ) {
-        const tripoint_bub_ms &pt = pr.first;
-        explosion_neighbors &ngh = pr.second.neighborhood;
-
-        set_neighbors( pt + point_west, ngh, N_WEST, N_EAST );
-        set_neighbors( pt + point_east, ngh, N_EAST, N_WEST );
-        set_neighbors( pt + point_north, ngh, N_NORTH, N_SOUTH );
-        set_neighbors( pt + point_south, ngh, N_SOUTH, N_NORTH );
-    }
-
-    // We need to save the layers because we will draw them in reverse order
-    std::list< std::map<tripoint_bub_ms, explosion_tile> > layers;
-    while( !neighbors.empty() ) {
-        std::map<tripoint_bub_ms, explosion_tile> layer;
-        bool changed = false;
-        // Find a layer that can be drawn
-        for( const auto &pr : neighbors ) {
-            if( pr.second.neighborhood != all_neighbors ) {
-                changed = true;
-                layer.insert( pr );
-            }
-        }
-        if( !changed ) {
-            // An error, but a minor one - let it slide
-            return;
-        }
-        // Remove the layer from the area to process
-        for( const auto &pr : layer ) {
-            const tripoint_bub_ms &pt = pr.first;
-            const explosion_neighbors ngh = pr.second.neighborhood;
-
-            unset_neighbor( pt + point_west, ngh, N_WEST, N_EAST );
-            unset_neighbor( pt + point_east, ngh, N_EAST, N_WEST );
-            unset_neighbor( pt + point_north, ngh, N_NORTH, N_SOUTH );
-            unset_neighbor( pt + point_south, ngh, N_SOUTH, N_NORTH );
-            neighbors.erase( pr.first );
-        }
-
-        layers.push_front( std::move( layer ) );
-    }
-
-    draw_custom_explosion_curses( *g, layers );
+    engine_client::presentation::record_custom_explosion( p, all_area, exp_name );
 }
-
-namespace
-{
-
-void draw_bullet_curses( map &m, const tripoint_bub_ms &t, const char bullet,
-                         const tripoint_bub_ms *const p )
-{
-    if( !is_point_visible( t ) ) {
-        return;
-    }
-
-    const auto vp = g->u.bub_pos() + g->u.view_offset;
-
-    if( vp.z() != t.z() ) {
-        return;
-    }
-
-    shared_ptr_fast<game::draw_callback_t> bullet_cb = make_shared_fast<game::draw_callback_t>( [&]() {
-        if( p != nullptr && p->z() == vp.z() ) {
-            m.drawsq( g->w_terrain, *p, drawsq_params().center( vp ) );
-        }
-        mvwputch( g->w_terrain, ( t.xy() - vp.xy() ).raw() + point( POSX, POSY ), c_red, bullet );
-    } );
-    g->add_draw_callback( bullet_cb );
-    bullet_animation().progress();
-}
-
-} // namespace
 
 void game::draw_bullet( const tripoint_bub_ms &t, const int i,
-                        const std::vector<tripoint_bub_ms> &trajectory,
+                        const std::vector<tripoint_bub_ms> &/*trajectory*/,
                         const char bullet, const std::string &custom_sprite )
 {
-    if( protocol_engine() ) { engine_client::presentation::record_bullet( { .at = t, .index = i, .bullet = bullet, .custom_sprite = custom_sprite } ); return; }
-    refresh_player_visibility_cache_if_needed();
-    draw_bullet_curses( m, t, bullet, &trajectory[i] );
-}
-
-namespace
-{
-
-auto get_longest_trajectory_size( const std::vector<std::vector<tripoint_bub_ms>> &trajectories ) ->
-size_t
-{
-    auto longest_trajectory_size = size_t{ 0 };
-    for( const auto &trajectory : trajectories ) {
-        longest_trajectory_size = std::max( longest_trajectory_size, trajectory.size() );
-    }
-    return longest_trajectory_size;
-}
-
-auto draw_bullet_trajectories_curses( game &g,
-                                      const draw_bullet_trajectories_options &options ) -> void
-{
-    if( options.draw_as_line ) {
-        auto bullet_cb = make_shared_fast<game::draw_callback_t>( [&]() {
-            auto &here = get_map();
-            for( const auto &trajectory : options.trajectories ) {
-                for( size_t point_index = 1; point_index < trajectory.size(); point_index++ ) {
-                    const auto &point = trajectory[point_index];
-                    if( !is_point_visible( point ) ) {
-                        continue;
-                    }
-
-                    here.drawsq( g.w_terrain, point, drawsq_params().highlight( true ) );
-                }
-            }
-        } );
-        g.add_draw_callback( bullet_cb );
-        bullet_animation().progress( false );
-        return;
-    }
-
-    const auto longest_trajectory_size = get_longest_trajectory_size( options.trajectories );
-    for( size_t step = 1; step < longest_trajectory_size; step++ ) {
-        auto bullet_cb = make_shared_fast<game::draw_callback_t>( [ &, step]() {
-            auto &here = get_map();
-            const auto view_pos = g.u.bub_pos() + g.u.view_offset;
-            for( const auto &trajectory : options.trajectories ) {
-                if( step >= trajectory.size() || !is_point_visible( trajectory[step] ) ) {
-                    continue;
-                }
-
-                if( trajectory[step - 1].z() == view_pos.z() ) {
-                    here.drawsq( g.w_terrain, trajectory[step - 1], drawsq_params().center( view_pos ) );
-                }
-                if( trajectory[step].z() != view_pos.z() ) {
-                    continue;
-                }
-
-                mvwputch( g.w_terrain, ( trajectory[step].xy() - view_pos.xy() ).raw() + point( POSX, POSY ),
-                          c_red, options.bullet );
-            }
-        } );
-        g.add_draw_callback( bullet_cb );
-        bullet_animation().progress();
-    }
-}
-
-} // namespace
-
-void draw_bullet_trajectories( const draw_bullet_trajectories_options &options )
-{
-    if( protocol_engine() || options.trajectories.empty() ) {
-        return;
-    }
-
-    g->refresh_player_visibility_cache_if_needed();
-
-    draw_bullet_trajectories_curses( *g, options );
-    return;
-}
-
-namespace
-{
-// short visual animation (player, monster, ...) (hit, dodge, ...)
-// cTile is a UTF-8 strings, and must be a single cell wide!
-void hit_animation( const avatar &u, const tripoint_bub_ms &center, nc_color cColor,
-                    const std::string &cTile )
-{
-    const auto init_pos = relative_view_pos( u, center );
-    // Only show animation if initially visible
-    if( init_pos.z() == 0 && is_valid_in_w_terrain( init_pos.xy().raw() ) ) {
-        shared_ptr_fast<game::draw_callback_t> hit_cb = make_shared_fast<game::draw_callback_t>( [&]() {
-            // In case the window is resized during waiting, we always re-calculate the animation position
-            const auto pos = relative_view_pos( u, center );
-            if( pos.z() == 0 && is_valid_in_w_terrain( pos.xy().raw() ) ) {
-                mvwprintz( g->w_terrain, pos.xy().raw(), cColor, cTile );
-            }
-        } );
-        g->add_draw_callback( hit_cb );
-
-        ui_manager::redraw();
-        inp_mngr.set_timeout( get_option<int>( "ANIMATION_DELAY" ) );
-        // Skip input (if any), because holding down a key with nanosleep can get yourself killed
-        // Tiles with a tileset does not come here. Read the client directly, so that a replay does
-        // not record this read.
-        inp_mngr.read_input_event();
-        inp_mngr.reset_timeout();
-    }
-}
-
-void draw_hit_mon_curses( const tripoint_bub_ms &center, const monster &m, const avatar &u,
-                          const bool dead )
-{
-    hit_animation( u, center, red_background( m.type->color ), dead ? "%" : m.symbol() );
-}
-
-} // namespace
-
-void game::draw_hit_mon( const tripoint_bub_ms &p, const monster &m, const bool dead )
-{
-    // A client learns of a hit from `entity.damaged`.
-    if( protocol_engine() ) { return; }
-    draw_hit_mon_curses( p, m, u, dead );
-}
-
-namespace
-{
-void draw_hit_player_curses( const game &g, const Character &who, const int dam )
-{
-    nc_color const col = !dam ? yellow_background( who.symbol_color() ) : red_background(
-                             who.symbol_color() );
-    hit_animation( g.u, who.bub_pos(), col, who.symbol() );
-}
-} //namespace
-
-void game::draw_hit_player( const Character &who, const int dam )
-{
-    if( protocol_engine() ) { return; }
-    draw_hit_player_curses( *this, who, dam );
+    engine_client::presentation::record_bullet( { .at = t, .index = i, .bullet = bullet, .custom_sprite = custom_sprite } );
 }
 
 /* Line drawing code, not really an animation but should be separated anyway */
@@ -642,9 +130,9 @@ void draw_line_curses( game &g, const std::vector<tripoint_bub_ms> &points )
 
 void draw_line_of( const draw_sprite_line_options &options )
 {
-    if( protocol_engine() ) { engine_client::presentation::record_line( options ); return; }
-    g->draw_line( options.p, options.points );
+    engine_client::presentation::record_line( options );
 }
+
 void game::draw_line( const tripoint_bub_ms &/*p*/, const std::vector<tripoint_bub_ms> &points )
 {
     draw_line_curses( *this, points );
@@ -797,147 +285,6 @@ void game::draw_field_override( const tripoint_bub_ms &, const field_type_id & )
 {
 }
 
-void game::draw_item_override( const tripoint_bub_ms &, const itype_id &, const mtype_id &,
-                               const bool )
-{
-}
-
-void game::draw_vpart_override( const tripoint_bub_ms &, const vpart_id &, const int,
-                                const units::angle, const bool, tripoint_mnt_veh )
-{
-}
-
 void game::draw_below_override( const tripoint_bub_ms &, const bool )
 {
-}
-
-void game::draw_monster_override( const tripoint_bub_ms &, const mtype_id &, const int,
-                                  const bool, const Attitude )
-{
-}
-
-bucketed_points bucket_by_distance( const tripoint_bub_ms &origin,
-                                    const std::map<tripoint_bub_ms, double> &to_bucket )
-{
-    std::map<int, one_bucket> by_distance;
-    for( const auto& [pt, val] : to_bucket ) {
-        int dist = trig_dist_squared( origin, pt );
-        by_distance[dist].emplace_back( point_with_value{ pt.raw(), val} );
-    }
-    bucketed_points buckets;
-    for( const auto& [_, bucket] : by_distance ) {
-        buckets.emplace_back( bucket );
-    }
-    return buckets;
-}
-
-bucketed_points optimal_bucketing( const bucketed_points &buckets, size_t max_buckets )
-{
-    if( buckets.size() <= max_buckets ) {
-        return buckets;
-    }
-    assert( max_buckets > 1 );
-
-    std::vector<size_t> sizes = {};
-    for( const one_bucket &bc : buckets ) {
-        sizes.emplace_back( bc.size() );
-    }
-
-    bucketed_points optimal = buckets;
-    // TODO: Good algorithm here, this one is a greedy finder of smallest adjacent size sums
-    for( size_t i = 0; i < buckets.size() - max_buckets; i++ ) {
-        auto smallest = sizes.begin();
-        size_t smallest_sum = *smallest + *( smallest + 1 );
-        for( auto iter = sizes.begin() + 1; ( iter + 1 ) != sizes.end(); iter++ ) {
-            size_t sum = *iter + *( iter + 1 );
-            if( sum < smallest_sum ) {
-                smallest = iter;
-                smallest_sum = sum;
-            }
-        }
-
-        size_t distance = std::distance( sizes.begin(), smallest );
-        sizes[distance] += sizes[distance + 1];
-        sizes.erase( smallest + 1 );
-        auto left_bucket = std::next( optimal.begin(), distance );
-        auto right_bucket = std::next( left_bucket );
-        left_bucket->insert( left_bucket->end(), right_bucket->begin(), right_bucket->end() );
-        optimal.erase( right_bucket );
-    }
-
-    return optimal;
-}
-
-static void draw_cone_aoe_curses( const tripoint_bub_ms &, const bucketed_points &waves )
-{
-    // Calculate screen offset relative to player + view offset position
-    const avatar &u = get_avatar();
-    const auto center = u.bub_pos() + u.view_offset;
-    const tripoint topleft( center.x() - ( catacurses::getmaxx( g->w_terrain ) / 2 ),
-                            center.y() - ( catacurses::getmaxy( g->w_terrain ) / 2 ), 0 );
-
-    auto it = waves.begin();
-    shared_ptr_fast<game::draw_callback_t> wave_cb =
-    make_shared_fast<game::draw_callback_t>( [&]() {
-        // All the buckets up until now
-        for( auto inner_it = waves.begin(); inner_it != std::next( it ); inner_it++ ) {
-            for( const point_with_value &pr : *inner_it ) {
-                // update tripoint in relation to top left corner of curses window
-                // mvwputch already filters out of bounds coordinates
-                const tripoint p = pr.pt - topleft;
-                int intensity = ( pr.val >= 1.0 ) + ( pr.val >= 0.5 ) + ( inner_it == it );
-                nc_color col;
-                switch( intensity ) {
-                    case 3:
-                        col = c_red;
-                        break;
-                    case 2:
-                        col = c_yellow;
-                        break;
-                    case 1:
-                        col = c_white;
-                        break;
-                    default:
-                        col = c_dark_gray;
-                        break;
-                }
-
-                // TODO: Prettier
-                mvwputch( g->w_terrain, p.xy(), col, '*' );
-            }
-        }
-    } );
-    g->add_draw_callback( wave_cb );
-
-    wave_animation anim;
-    for( it = waves.begin(); it != waves.end(); it++ ) {
-        anim.progress();
-    }
-}
-
-namespace ranged
-{
-void draw_cone_aoe( const tripoint_bub_ms &origin, const std::map<tripoint_bub_ms, double> &aoe )
-{
-    if( protocol_engine() || test_mode ) {
-        return;
-    }
-
-    bucketed_points buckets = bucket_by_distance( origin, aoe );
-    // That hardcoded value could be improved... Not sure about the name
-    size_t max_bucket_count = std::min<size_t>( 10, aoe.size() );
-    bucketed_points waves = optimal_bucketing( buckets, max_bucket_count );
-
-    draw_cone_aoe_curses( origin, waves );
-}
-} // namespace ranged
-
-bool minimap_requires_animation()
-{
-    return false;
-}
-
-bool terrain_requires_animation()
-{
-    return false;
 }

@@ -125,8 +125,6 @@ void execute_shaped_attack( const shape &sh, const projectile &proj, Creature &a
 std::map<tripoint_bub_ms, double> expected_coverage( const shape &sh, const map &here,
         int bash_power );
 
-void draw_cone_aoe( const tripoint_bub_ms &origin, const std::map<tripoint_bub_ms, double> &aoe );
-
 void print_dmg_msg( Creature &target, Creature *source, const dealt_damage_instance &dealt_dam,
                     double severity = 1.0 );
 

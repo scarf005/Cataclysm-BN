@@ -5293,14 +5293,6 @@ void game::draw_critter_highlighted( const Creature &critter, const tripoint_bub
     draw_critter_internal( w_terrain, critter, center, true, m, u );
 }
 
-bool game::is_in_viewport( const tripoint_bub_ms &p, int margin ) const
-{
-    const tripoint_rel_ms diff( u.bub_pos() + u.view_offset - p );
-
-    return ( std::abs( diff.x() ) <= getmaxx( w_terrain ) / 2 - margin ) &&
-           ( std::abs( diff.y() ) <= getmaxy( w_terrain ) / 2 - margin );
-}
-
 void game::draw_ter( const bool draw_sounds )
 {
     draw_ter( u.bub_pos() + u.view_offset, is_looking,

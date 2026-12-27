@@ -1,6 +1,5 @@
 #include "action.h"
 #include "advanced_inv.h"
-#include "animation.h"
 #include "armor_layers.h"
 #include "auto_note.h"
 #include "auto_pickup.h"
@@ -520,21 +519,8 @@ input_context game::get_player_input( std::string &action )
                 // Stop animation when done
                 animate_sct = !SCT.vSCT.empty();
             }
-            // We don't cache these checks as their result may change after 1st redraw
-            auto needs_map_animation = false;
-            {
-                ZoneScopedN( "get_player_input_map_anim_check" );
-                needs_map_animation = minimap_requires_animation() || terrain_requires_animation();
-            }
-            if( needs_map_animation ) {
-                // TODO: we redraw *everything* just to animate a couple blinking dots
-                //       on the minimap or a few tiles.
-                //       This is far from ideal, and can probably be done much cheaper
-                //       (update only part of the screen? draw static parts into a texture?)
-                invalidate_main_ui_adaptor();
-            }
             const auto needs_timed_poll = realtime_turns || animate_weather || animate_sct ||
-                                          needs_map_animation || uquit == QUIT_WATCH;
+                                          uquit == QUIT_WATCH;
             TracyPlot( "Input Timed Polling", static_cast<int64_t>( needs_timed_poll ? 1 : 0 ) );
 
             std::unique_ptr<static_popup> deathcam_msg_popup;

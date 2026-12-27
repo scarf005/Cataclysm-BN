@@ -810,8 +810,6 @@ class game : public submap_load_listener
         // Animation related functions
         void draw_bullet( const tripoint_bub_ms &t, int i, const std::vector<tripoint_bub_ms> &trajectory,
         char bullet, const std::string &custom_sprite = {} );
-        void draw_hit_mon( const tripoint_bub_ms &p, const monster &m, bool dead = false );
-        void draw_hit_player( const Character &p, int dam );
         void draw_line( const tripoint_bub_ms &p, const tripoint_bub_ms &center_point,
                         const std::vector<tripoint_bub_ms> &points, bool noreveal = false );
         void draw_line( const tripoint_bub_ms &p, const std::vector<tripoint_bub_ms> &points );
@@ -833,15 +831,8 @@ class game : public submap_load_listener
         void draw_graffiti_override( const tripoint_bub_ms &p, bool has );
         void draw_trap_override( const tripoint_bub_ms &p, const trap_id &id );
         void draw_field_override( const tripoint_bub_ms &p, const field_type_id &id );
-        void draw_item_override( const tripoint_bub_ms &p, const itype_id &id, const mtype_id &mid,
-                                 bool hilite );
-        void draw_vpart_override( const tripoint_bub_ms &p, const vpart_id &id, int part_mod,
-                                  units::angle veh_dir, bool hilite, tripoint_mnt_veh mount );
         void draw_below_override( const tripoint_bub_ms &p, bool draw );
-        void draw_monster_override( const tripoint_bub_ms &p, const mtype_id &id, int count,
-                                    bool more, Attitude att );
 
-        bool is_in_viewport( const tripoint_bub_ms &p, int margin = 0 ) const;
         /**
          * Check whether movement is allowed according to safe mode settings.
          * @return true if the movement is allowed, otherwise false.

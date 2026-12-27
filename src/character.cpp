@@ -10297,10 +10297,7 @@ dealt_damage_instance Character::deal_damage( Creature *source, bodypart_id bp,
     //block reduction should be by applied this point
     int dam = dealt_dams.total_damage();
 
-    // TODO: Pre or post blit hit tile onto "this"'s location here
     if( dam > 0 && g->u.sees( bub_pos() ) ) {
-        g->draw_hit_player( *this, dam );
-
         if( is_player() && source ) {
             //monster hits player melee
             SCT.add( point( bub_pos().x(), bub_pos().y() ),

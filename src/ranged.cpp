@@ -3,7 +3,6 @@
 #include "ranged/aim_until_ready.h"
 
 #include "activity_actor_definitions.h"
-#include "animation.h"
 #include "avatar.h"
 #include "ballistics.h"
 #include "game/bodypart.h"
@@ -35,7 +34,6 @@
 #include "gun_mode.h"
 #include "input.h"
 #include "item.h"
-#include "engine_client/protocol_engine.h"
 #include "game_client/client_interaction.h"
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/engine_client_contract.h"
@@ -127,7 +125,6 @@ static const ammo_effect_str_id ammo_effect_HEAVY_HIT( "HEAVY_HIT" );
 static const ammo_effect_str_id ammo_effect_IGNITE( "IGNITE" );
 static const ammo_effect_str_id ammo_effect_LASER( "LASER" );
 static const ammo_effect_str_id ammo_effect_LIGHTNING( "LIGHTNING" );
-static const ammo_effect_str_id ammo_effect_JET( "JET" );
 static const ammo_effect_str_id ammo_effect_NO_CRIT( "NO_CRIT" );
 static const ammo_effect_str_id ammo_effect_NO_DAMAGE( "NO_DAMAGE" );
 static const ammo_effect_str_id ammo_effect_NO_OVERSHOOT( "NO_OVERSHOOT" );
@@ -136,11 +133,8 @@ static const ammo_effect_str_id ammo_effect_NO_ITEM_DAMAGE( "NO_ITEM_DAMAGE" );
 static const ammo_effect_str_id ammo_effect_NON_FOULING( "NON_FOULING" );
 static const ammo_effect_str_id ammo_effect_PLASMA( "PLASMA" );
 static const ammo_effect_str_id ammo_effect_RECYCLED( "RECYCLED" );
-static const ammo_effect_str_id ammo_effect_DRAW_AS_LINE( "DRAW_AS_LINE" );
 static const ammo_effect_str_id ammo_effect_SHATTER_SELF( "SHATTER_SELF" );
 static const ammo_effect_str_id ammo_effect_SHOT( "SHOT" );
-static const ammo_effect_str_id ammo_effect_STREAM( "STREAM" );
-static const ammo_effect_str_id ammo_effect_STREAM_BIG( "STREAM_BIG" );
 static const ammo_effect_str_id ammo_effect_TANGLE( "TANGLE" );
 static const ammo_effect_str_id ammo_effect_NET_TANGLE( "NET_TANGLE" );
 static const ammo_effect_str_id ammo_effect_WIDE( "WIDE" );
@@ -310,20 +304,6 @@ auto get_pellet_target( const pellet_target_options &options ) -> tripoint_bub_m
     }
 
     return pellet_target;
-}
-
-auto get_projectile_animation_symbol( const projectile &proj ) -> char
-{
-    const auto stream = proj.has_effect( ammo_effect_STREAM ) ||
-                        proj.has_effect( ammo_effect_STREAM_BIG ) ||
-                        proj.has_effect( ammo_effect_JET );
-    return stream ? '#' : '*';
-}
-
-auto projectile_draws_as_line( const projectile &proj ) -> bool
-{
-    return proj.has_effect( ammo_effect_DRAW_AS_LINE ) ||
-           get_option<bool>( "BULLETS_AS_LASERS" );
 }
 
 auto add_grouped_shot_hit( std::vector<grouped_shot_hit> &grouped_hits,
@@ -1450,20 +1430,11 @@ int ranged::fire_gun( Character &who, const tripoint_bub_ms &target, int max_sho
             projectile.add_effect( ammo_effect_NO_CRIT );
         }
         if( !shape ) {
-            const auto render_multishot = shot_count > 1 && ( protocol_engine() ||
-                                          get_option<bool>( "ANIMATION_PROJECTILES" ) );
             const auto render_projectile = projectile;
-            auto projectile_trajectories = std::vector<std::vector<tripoint_bub_ms>> {};
-            projectile_trajectories.reserve( shot_count );
             auto grouped_shot_hits = std::vector<grouped_shot_hit> {};
-            // A protocol client sees the pellets of a multishot together, and native frontends see
-            // them in one animation.
             auto pellets = std::optional<scoped_projectile_group> {};
-            auto animation_suppression = std::optional<scoped_projectile_animation_suppression> {};
-            if( render_multishot && protocol_engine() ) {
+            if( shot_count > 1 ) {
                 pellets.emplace();
-            } else if( render_multishot ) {
-                animation_suppression.emplace();
             }
             auto shell_hit = false;
             auto shell_headshot = false;
@@ -1484,9 +1455,6 @@ int ranged::fire_gun( Character &who, const tripoint_bub_ms &target, int max_sho
                 auto shot = projectile_attack( render_projectile, who.bub_pos(), pellet_target, pellet_dispersion,
                                                &who,
                                                &gun, in_veh, shot_count > 1 );
-                if( render_multishot ) {
-                    projectile_trajectories.push_back( shot.trajectory );
-                }
                 if( shot_count > 1 ) {
                     add_grouped_shot_hit( grouped_shot_hits, shot );
                 }
@@ -1500,14 +1468,6 @@ int ranged::fire_gun( Character &who, const tripoint_bub_ms &target, int max_sho
                 shell_headshot = true;
             }
 
-            if( render_multishot ) {
-                draw_bullet_trajectories( {
-                    .trajectories = projectile_trajectories,
-                    .bullet = get_projectile_animation_symbol( projectile ),
-                    .draw_as_line = projectile_draws_as_line( projectile ),
-                    .custom_sprite = {},
-                } );
-            }
             if( shot_count > 1 ) {
                 print_grouped_shot_hit_messages( {
                     .source = who,
