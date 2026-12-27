@@ -20,6 +20,7 @@
 #include "mod_manager.h"
 #include "monster.h"
 #include "npc.h"
+#include "npc/engagement.h"
 #include "npc_class.h"
 #include "player_activity.h"
 #include "ranged.h"
@@ -537,10 +538,14 @@ auto defend_from_post(npc& who) -> std::optional<post_attack> {
     const auto reload =
         guns && wielded.is_gun() && !wielded.ammo_sufficient()
         && (!who.rules.has_flag(ally_rule::use_silent) || wielded.is_silent());
-    const auto reload_range = reload ? wielded.gun_range(true) : 0;
     const auto range = mode ? mode->gun_range(true) : 0;
-    const auto max_distance = std::max({1, reach, range, reload_range});
+    // A spare magazine can supply the entire range. A visible threat can prompt a reload,
+    // but only the loaded gun's actual range can authorize a shot.
+    const auto max_distance = reload ? g_max_view_distance : std::max({1, reach, range});
+    const auto orders = npc_ai::engagement{
+        .who = who, .max_range = max_distance, .defense_radius = npc_ai::defense_radius(who)};
 
+    auto can_reload = std::optional<bool>{};
     auto best = std::optional<post_attack>{};
     auto closest = std::numeric_limits<int>::max();
     const auto consider = [&](Creature& other) {
@@ -549,6 +554,13 @@ auto defend_from_post(npc& who) -> std::optional<post_attack> {
         if (dist < 1 || dist > max_distance || other.is_dead_state()
             || who.attitude_to(other) != Attitude::A_HOSTILE || !who.sees(other)) {
             return;
+        }
+        if (dist > orders.defense_radius) {
+            const auto turns =
+                other.is_monster()
+                    ? std::max(1.0f, dist / other.speed_rating())
+                    : std::max(1, 100 * dist / std::max(1, other.get_speed()));
+            if (!orders.allows(other, {.distance = dist, .turns = turns})) { return; }
         }
         const auto offer = [&](defense move) {
             if (!best || move < best->move || (move == best->move && dist < closest)) {
@@ -561,8 +573,9 @@ auto defend_from_post(npc& who) -> std::optional<post_attack> {
             return;
         }
         if (dist == 1 && tar.z() == who.bub_pos().z()) { offer(defense::melee); }
-        if ((dist > range && dist > reload_range) || !who.clear_shot_reach(tar, false)) { return; }
-        if (dist <= reload_range && who.can_reload_current()) { offer(defense::reload); }
+        if ((!reload && dist > range) || !who.clear_shot_reach(tar, false)) { return; }
+        if (reload && !can_reload) { can_reload = who.can_reload_current(); }
+        if (can_reload.value_or(false)) { offer(defense::reload); }
         if (dist > range || !safe_shot(who, {.target = tar, .gun = *mode})) { return; }
         // Accuracy uses total recoil. Only personal recoil can be reduced by aiming.
         if (who.confident_gun_mode_range(mode, ranged::recoil_total(who)) >= dist) {

@@ -1252,6 +1252,46 @@ TEST_CASE("drafted gunners reload at their post", "[mcp][squad_deploy]") {
     scene.until_hit(enemy);
 }
 
+/// The rounds in a spare magazine supply the pistol's range. An empty pistol must still reload.
+TEST_CASE("drafted gunners load a spare magazine before checking range", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.set_skill_level(skill_id("pistol"), 10);
+    who.set_primary_weapon(item::spawn("glock_19"));
+    auto spare = item::spawn("glockmag_test");
+    spare->ammo_set(spare->ammo_default(), 8);
+    who.i_add(std::move(spare));
+    const auto distant = GENERATE(false, true);
+    if (distant) { who.rules.engagement = combat_engagement::FREE_FIRE; }
+    auto& enemy =
+        distant ? spawn_test_monster("mon_test_zombie", scene.target() + tripoint_east)
+                : scene.zombie();
+    REQUIRE(who.sees(enemy));
+    REQUIRE(who.primary_weapon().gun_range(true) == 0);
+    REQUIRE(who.can_reload_current());
+    scene.take_turns(1);
+    CHECK(who.abs_pos() == scene.post);
+    REQUIRE(who.primary_weapon().ammo_remaining() == 8);
+    scene.until_hit(enemy);
+}
+
+/// Outside the group's defense radius, wait for the player to attack the target first.
+TEST_CASE("drafted gunners wait for a marked target beyond the post", "[mcp][squad_deploy]") {
+    auto scene = firing_post{};
+    auto& who = scene.who;
+    who.primary_weapon().ammo_set(scene.ammo, 8);
+    who.rules.engagement = combat_engagement::HIT;
+    auto& enemy = spawn_test_monster("mon_test_zombie", scene.target() + tripoint_east);
+    REQUIRE(who.sees(enemy));
+    REQUIRE(who.attitude_to(enemy) == Attitude::A_HOSTILE);
+    scene.take_turns(5);
+    CHECK(who.abs_pos() == scene.post);
+    CHECK(who.recoil == MAX_RECOIL);
+    REQUIRE(who.primary_weapon().ammo_remaining() == 8);
+    enemy.add_effect(efftype_id("hit_by_player"), 1_minutes);
+    scene.until_hit(enemy);
+}
+
 /// Only a blocked march can be interrupted. A shot must never move the blocked follower.
 TEST_CASE("drafted gunners keep marching until blocked", "[mcp][squad_deploy]") {
     auto scene = firing_post{};

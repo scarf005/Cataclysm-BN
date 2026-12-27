@@ -48,6 +48,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h" // IWYU pragma: associated
+#include "npc/engagement.h"
 #include "npc/squad_deploy.h"
 #include "npc_class.h"
 #include "npctalk.h"
@@ -479,6 +480,35 @@ static bool too_close( const tripoint_bub_ms &critter_pos, const tripoint_bub_ms
     return rl_dist( critter_pos, ally_pos ) <= def_radius;
 }
 
+auto npc_ai::defense_radius( const npc &who ) -> int
+{
+    return who.rules.has_flag( ally_rule::follow_close ) ? who.follow_distance() : 6;
+}
+
+auto npc_ai::engagement::allows( const Creature &enemy, separation gap ) const -> bool
+{
+    if( who.rules.has_flag( ally_rule::forbid_engage ) ) {
+        return false;
+    }
+    switch( who.rules.engagement ) {
+        case combat_engagement::NONE:
+            return false;
+        case combat_engagement::CLOSE:
+            return ( gap.distance <= max_range && std::floor( gap.turns ) <= defense_radius * 0.5 ) ||
+                   too_close( enemy.bub_pos(), get_player_character().bub_pos(), defense_radius );
+        case combat_engagement::WEAK:
+            return enemy.get_hp() <= who.average_damage_dealt();
+        case combat_engagement::HIT:
+            return enemy.has_effect( effect_hit_by_player );
+        case combat_engagement::NO_MOVE:
+        case combat_engagement::FREE_FIRE:
+            return gap.distance <= max_range;
+        case combat_engagement::ALL:
+            return true;
+    }
+    return true;
+}
+
 void npc::assess_danger()
 {
     ZoneScoped;
@@ -505,7 +535,7 @@ void npc::assess_danger()
 
     float assessment = 0.0f;
     float highest_priority = 1.0f;
-    int def_radius = rules.has_flag( ally_rule::follow_close ) ? follow_distance() : 6;
+    auto def_radius = npc_ai::defense_radius( *this );
 
     // Radius we can attack without moving
     int max_range;
@@ -536,33 +566,8 @@ void npc::assess_danger()
         def_radius = 1;
     }
 
-    const auto ok_by_rules = [max_range, def_radius, this, &player_character]( const Creature & c,
-                             int dist,
-    int scaled_dist ) {
-        // If we're forbidden to attack, no need to check engagement rules
-        if( rules.has_flag( ally_rule::forbid_engage ) ) {
-            return false;
-        }
-        switch( rules.engagement ) {
-            case combat_engagement::NONE:
-                return false;
-            case combat_engagement::CLOSE:
-                // Either close to player or close enough that we can reach it and close to us
-                return ( dist <= max_range && scaled_dist <= def_radius * 0.5 ) ||
-                       too_close( c.bub_pos(), player_character.bub_pos(), def_radius );
-            case combat_engagement::WEAK:
-                return c.get_hp() <= average_damage_dealt();
-            case combat_engagement::HIT:
-                return c.has_effect( effect_hit_by_player );
-            case combat_engagement::NO_MOVE:
-                return dist <= max_range;
-            case combat_engagement::FREE_FIRE:
-                return dist <= max_range;
-            case combat_engagement::ALL:
-                return true;
-        }
-
-        return true;
+    const auto orders = npc_ai::engagement{
+        .who = *this, .max_range = max_range, .defense_radius = def_radius
     };
     std::array<float, 27> cur_threat_map{};
     // start with a decayed version of last turn's map
@@ -715,7 +720,8 @@ void npc::assess_danger()
                 is_too_close |= too_close( critter.bub_pos(), ally_pos, def_radius );
             }
             // ignore distant monsters that our rules prevent us from attacking
-            if( !is_too_close && is_player_ally() && !ok_by_rules( critter, dist, scaled_distance ) ) {
+            if( !is_too_close && is_player_ally() &&
+                !orders.allows( critter, { .distance = dist, .turns = scaled_distance } ) ) {
                 continue;
             }
             // prioritize the biggest, nearest threats, or the biggest threats that are threatening
@@ -765,7 +771,8 @@ void npc::assess_danger()
             }
         }
 
-        if( !is_player_ally() || is_too_close || ok_by_rules( foe, dist, scaled_distance ) ) {
+        if( !is_player_ally() || is_too_close ||
+            orders.allows( foe, { .distance = dist, .turns = static_cast<float>( scaled_distance ) } ) ) {
             float priority = std::max( foe_threat - 2.0f * ( scaled_distance - 1 ),
                                        is_too_close ? std::max( foe_threat, NPC_DANGER_VERY_LOW ) :
                                        0.0f );
