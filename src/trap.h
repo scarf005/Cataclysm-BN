@@ -30,9 +30,6 @@ namespace trapfunc
 // item is the item that triggered the trap,
 // creature and item can be nullptr.
 bool none( const tripoint_bub_ms &, Creature *, item * );
-bool ledge( const tripoint_bub_ms &p, Creature *c, item *i );
-bool map_regen( const tripoint_bub_ms &p, Creature *c, item *i );
-bool cast_spell( const tripoint_bub_ms &p, Creature *critter, item * );
 bool lua( const tripoint_bub_ms &p, Creature *target, item *trap );
 } // namespace trapfunc
 
@@ -90,7 +87,7 @@ struct trap {
         // Items optionally yielded after the trap is disarmed
         std::vector<std::tuple<itype_id, int, int>> components;
     public:
-        // data required for trapfunc::spell()
+        // Spell cast by the spell trap action.
         fake_spell spell_data;
         int comfort = 0;
         units::temperature_delta floor_bedding_warmth = 0_c_delta;

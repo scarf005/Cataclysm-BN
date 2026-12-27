@@ -22,11 +22,15 @@
 #include "iexamine.h"
 #include "item.h"
 #include "item/harvest.h"
+#include "magic/magic.h"
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map/utils/map_functions.h"
 #include "map/utils/map_utils.h"
+#include "mapgen/mapgen.h"
+#include "monster.h"
 #include "mutation.h"
+#include "npc.h"
 #include "player.h"
 #include "player_activity.h"
 #include "rng.h"
@@ -317,6 +321,18 @@ auto cata::detail::reg_game_api_tile_use(luna::userlib& lib) -> void {
 }
 
 auto cata::detail::reg_trap(sol::state& lua) -> void {
+    auto creatures = lua.get<sol::usertype<Creature>>("Creature");
+    DOC_PARAMS("opts: { force: integer, pos: TripointBubMs }");
+    luna::set_fx(creatures, "impact", [](Creature& who, const sol::table& opts) {
+        return who.impact(opts.get<int>("force"), opts.get<tripoint_bub_ms>("pos"));
+    });
+    luna::set_fx(creatures, "is_avatar_mount", [](const Creature& who) {
+        const auto& you = get_avatar();
+        return you.is_mounted() && you.mounted_creature.get() == &who;
+    });
+    luna::set_fx(creatures, "add_msg_if_npc", [](Creature& who, const std::string& text) {
+        who.add_msg_if_npc(text);
+    });
 #define UT_CLASS trap
     {
         DOC("A kind of trap as defined in JSON. Read-only. Get one by calling `obj()` on its id.");
@@ -331,6 +347,26 @@ auto cata::detail::reg_trap(sol::state& lua) -> void {
         SET_FX(get_difficulty);
         DOC("How hard it is to dodge. 0 if it cannot be dodged.");
         SET_FX(get_avoidance);
+        DOC_PARAMS("opts: { target: Creature, pos: TripointBubMs }");
+        luna::set_fx(ut, "cast_at", [](const trap& t, const sol::table& opts) {
+            if (!t.spell_data.id.is_valid()) { return false; }
+            const auto& target = opts.get<Creature&>("target");
+            const auto spell = t.spell_data.get_spell(0);
+            auto dummy = npc{};
+            dummy.spawn_at_sm(project_to<coords::sm>(target.abs_pos()));
+            spell.cast_all_effects(dummy, target.bub_pos());
+            spell.make_sound(opts.get<tripoint_bub_ms>("pos"), dummy);
+            return true;
+        });
+        DOC_PARAMS("opts: { user: Character, pos: TripointBubMs }");
+        luna::set_fx(ut, "regenerate", [](const trap& t, const sol::table& opts) {
+            const auto pos = opts.get<tripoint_bub_ms>("pos");
+            const auto omt = opts.get<Character&>("user").abs_omt_pos();
+            if (!mapgen::run_update({.id = t.map_regen_target(), .pos = omt})) { return false; }
+            get_map().set_seen_cache_dirty(pos);
+            get_map().set_transparency_cache_dirty(pos.z());
+            return true;
+        });
         DOC("Whether a character sees a trap of this kind on a tile, or remembers it.");
         luna::set_fx(
             ut, "can_see",

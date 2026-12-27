@@ -621,13 +621,16 @@ local pit_effectiveness = function(pos)
   return corpses < 625000 and 1 or 0
 end
 
----Whether a person lands softly in a pit, with the message for it.
+---A fall from a ledge also tells the avatar about nearby NPCs.
+---@param ledge? boolean
 ---@return boolean
-function Character:lands_softly()
+function Character:lands_softly(ledge)
   if self:has_trait(trait_wings_bird) or one_in(2) and self:has_trait(trait_wings_butterfly) then
-    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You flap your wings and flutter down gracefully.") })
+    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You flap your wings and flutter down gracefully."),
+      npc = ledge and locale.gettext("<npcname> flaps their wings and flutters down gracefully.") or nil })
   elseif self:has_trait(trait_web_rappel) then
-    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You quickly spin a line of silk and rappel down.") })
+    self:add_msg({ type = MsgType.neutral, player = locale.gettext("You quickly spin a line of silk and rappel down."),
+      npc = ledge and locale.gettext("<npcname> quickly spins a line of silk and rappels down.") or nil })
   elseif self:has_active_bionic(bio_shock_absorber) then
     self:add_msg({
       type = MsgType.info,
@@ -1053,6 +1056,89 @@ function actions.drain(params)
   end
   who:check_dead_state()
   return went_off(params.pos)
+end
+
+---Clear a landing for the avatar when a monster blocks the first step down.
+---@param who Creature
+---@param below TripointBubMs
+local function clear_landing(who, below)
+  local other = gapi.get_creature_at(below, true)
+  if not other or not other:is_monster() then return false end
+  local free = {}
+  local tiles = gapi.get_map():points_in_radius(below, 1)
+  for _, tile in ipairs(tiles) do
+    if gapi.is_empty(tile) then free[#free + 1] = TripointBubMs.new(tile.x, tile.y, tile.z) end
+  end
+  if #free == 0 then
+    other:set_pos_ms(who:get_pos_ms())
+    gapi.add_msg(MsgType.bad, string.format(locale.gettext("You fall down under %s!"), other:disp_name(false, false)))
+  else
+    other:set_pos_ms(free[gapi.rng(1, #free)])
+  end
+  return true
+end
+
+---@param params TrapParams
+function actions.ledge(params)
+  local who = params.target
+  if not who then return false end
+  local monster = who:as_monster()
+  if monster and monster:flies() then return false end
+  local map, down = gapi.get_map(), TripointRelMs.new(0, 0, -1)
+  local where, height = params.pos, 0
+  while map:can_fly_between(where, where + down) and not gapi.get_creature_at(where + down) do
+    where, height = where + down, height + 1
+  end
+  if height == 0 then
+    if not who:is_avatar() or not clear_landing(who, where + down) then return false end
+    where, height = where + down, 1
+  end
+  who:add_msg_if_npc(locale.gettext("<npcname> falls down a level!"))
+  local person = who:as_character()
+  if not person then
+    -- Move the rider first so a falling mount does not dismount them in midair.
+    if who:is_avatar_mount() then gapi.get_avatar():set_pos_ms(where) end
+    who:set_pos_ms(where)
+    who:impact({ force = height * 10, pos = where })
+  else
+    if person:is_avatar() then
+      if person:can_fly() then return false end
+      local text = locale.vgettext("You fall down %d story!", "You fall down %d stories!", height)
+      gapi.add_msg(MsgType.bad, string.format(text, height))
+      gapi.change_level(-height)
+    else
+      person:set_pos_ms(where)
+    end
+    if not person:lands_softly(true) then person:impact({ force = height * 30, pos = where }) end
+  end
+  return went_off(params.pos)
+end
+
+---@param params TrapParams
+function actions.spell(params)
+  local who = params.target
+  if not who then return false end
+  who:add_msg({
+    type = MsgType.bad,
+    player = string.format(locale.gettext("You trigger a %s!"), params.name),
+    npc = string.format(locale.gettext("<npcname> triggers a %s!"), params.name),
+  })
+  local trap = gapi.get_map():get_trap_at(params.pos):obj()
+  return trap:cast_at({ target = who, pos = params.pos }) and went_off(params.pos)
+end
+
+---@param params TrapParams
+function actions.map_regen(params)
+  local person = params.target and params.target:as_character()
+  if not person then return false end
+  person:add_msg({ type = MsgType.warning, player = locale.gettext("Your surroundings shift!") })
+  local map = gapi.get_map()
+  local trap = map:get_trap_at(params.pos):obj()
+  map:remove_trap_at(params.pos)
+  -- The update can place another trap here. Leave it alone.
+  if trap:regenerate({ user = person, pos = params.pos }) then return true end
+  gapi.popup(locale.gettext("Failed to generate the new map"))
+  return false
 end
 
 return actions

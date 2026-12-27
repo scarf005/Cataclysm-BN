@@ -231,3 +231,41 @@ TEST_CASE("an item sets off a trap with a table of Lua callbacks", "[trap][lua]"
     CHECK(calls(nullptr) == "can:nobody on:nobody after:nobody ");
     CHECK(calls(&spawn_test_monster("mon_zombie", pos)) == "can:someone on:someone after:someone ");
 }
+
+/// Open air is a ledge. A walking monster falls to the floor and a flier stays above it.
+TEST_CASE("ledge traps drop walkers but spare fliers", "[trap][lua][lua_ledge]") {
+    clear_all_state();
+    auto& here = get_map();
+    const auto floor = east_of_avatar();
+    const auto top = floor + tripoint_above;
+    here.ter_set(floor, ter_id("t_floor"));
+    here.ter_set(top, ter_id("t_open_air"));
+    REQUIRE(has_trap("tr_ledge", top));
+    const auto flying = GENERATE(false, true);
+    auto& mon = spawn_test_monster(flying ? "mon_mothman" : "mon_zombie", top);
+    REQUIRE(mon.flies() == flying);
+    here.tr_at(top).trigger(top, &mon);
+    CHECK(mon.bub_pos() == (flying ? top : floor));
+}
+
+/// A thrown rock leaves the alarm set. The spell fires for a creature and returns the cans once.
+TEST_CASE("a spell trap waits for a creature", "[trap][lua][lua_spell_trap]") {
+    clear_all_state();
+    const auto pos = east_of_avatar();
+    set_off("tr_can_alarm", pos, nullptr);
+    REQUIRE(has_trap("tr_can_alarm", pos));
+    auto& mon = spawn_test_monster("mon_zombie", pos);
+    get_map().tr_at(pos).trigger(pos, &mon);
+    CHECK(has_trap("tr_null", pos));
+    CHECK(count_at(pos, "can_alarm_trap") == 1);
+}
+
+/// The shifting hall reacts only to people and consumes the trap before updating the map.
+TEST_CASE("the shifting hall waits for a person", "[trap][lua][lua_regen]") {
+    clear_all_state();
+    const auto pos = get_avatar().bub_pos();
+    set_off("tr_microlab_shifting_hall", pos, nullptr);
+    REQUIRE(has_trap("tr_microlab_shifting_hall", pos));
+    get_map().tr_at(pos).trigger(pos, &get_avatar());
+    CHECK_FALSE(has_trap("tr_microlab_shifting_hall", pos));
+}
