@@ -126,6 +126,7 @@
 #include "mapgen/shared_write.h"
 #include "utils/mapsharing.h"
 #include "event/records.h"
+#include "event/records_store.h"
 #include "mcp/mcp_session.h"
 #include "memory_fast.h"
 #include "messages.h"
@@ -533,6 +534,25 @@ static auto load_uistate( const bool is_new_game,
 static auto diary_file( const avatar &u ) -> std::string
 {
     return base64_encode( u.get_save_id() + "_diary" ) + ".json";
+}
+
+/// The server writes the files that it holds with the commit, from what it got before the save.
+static auto save_records( world &world ) -> bool
+{
+    if( records_store::is_held() ) {
+        return true;
+    }
+    const auto &now = records::saved();
+    const auto writer = []( const std::string & text ) {
+        return [&text]( std::ostream & fout ) { fout << text; };
+    };
+    const auto saved_log = world.write_to_player_file( SAVE_EXTENSION_LOG, writer( now.log ),
+                           _( "player memorial" ) );
+    const auto saved_lines = world.write_to_player_file( log_lines_extension, writer( now.lines ),
+                             _( "player memorial" ) );
+    const auto saved_diary = world.write_to_file( diary_file( g->u ), writer( now.diary ),
+                             _( "diary data" ) );
+    return saved_log && saved_lines && saved_diary;
 }
 
 // This is the main game set-up process.
@@ -1062,6 +1082,7 @@ bool game::start_game()
         return false;
     }
     get_active_world()->allow_saves();
+    records_store::open();
     load_uistate( true, { &sFilter, &list_item_upvote, &list_item_downvote } );
     // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
     // without the specials of a failed try.
@@ -4371,6 +4392,9 @@ bool game::load( const save_t &name )
         { "stats", save_file }, { "achievements", save_file },
         { "log", log_file }, { "lines", lines_file }, { "diary", diary_file( u ) }
     } );
+    // The server takes up the same files. The game still reads them itself, because the answer of the
+    // server has no trace of damaged bytes, which the player must hear of.
+    records_store::open();
     // Damage shows before the first turn.
     records::flush();
 
@@ -4554,24 +4578,13 @@ bool game::save_player_data()
         serialize( fout );
     }, _( "player data" ) );
     const bool saved_map_memory = u.save_map_memory();
-    const bool saved_log = world->write_to_player_file( SAVE_EXTENSION_LOG, [&](
-    std::ostream & fout ) {
-        fout << records::saved().log;
-    }, _( "player memorial" ) );
 #if defined(CATA_ANDROID_APP)
     const bool saved_shortcuts = world->write_to_player_file( SAVE_EXTENSION_SHORTCUTS, [&](
     std::ostream & fout ) {
         save_shortcuts( fout );
     }, _( "quick shortcuts" ) );
 #endif
-    const auto saved_lines = world->write_to_player_file( log_lines_extension, [](
-    std::ostream & fout ) {
-        fout << records::saved().lines;
-    }, _( "player memorial" ) );
-    const auto saved_diary = world->write_to_file( diary_file( u ), []( std::ostream & fout ) {
-        fout << records::saved().diary;
-    }, _( "diary data" ) );
-    return saved_data && saved_map_memory && saved_log && saved_lines && saved_diary
+    return saved_data && saved_map_memory && save_records( *world )
 #if defined(CATA_ANDROID_APP)
            && saved_shortcuts
 #endif
@@ -4618,6 +4631,7 @@ bool game::save( bool quitting )
         // Queued squares can add notes, which the server does not take while a save is open.
         submap_loader.drain_lazy_loads();
         overmap_notes::write_unsaved();
+        records_store::set( records::save() );
         world->start_save_tx();
     } catch( const std::exception &err ) {
         // Not in the block below, because a hook of the save can ask for another one.

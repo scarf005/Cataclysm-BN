@@ -1,0 +1,145 @@
+#include "avatar.h"
+#include "catacharset.h"
+#include "catch/catch.hpp"
+#include "engine_client/calculation.h"
+#include "event/records.h"
+#include "event/records_store.h"
+#include "filesystem.h"
+#include "fresh_world.h"
+#include "game.h"
+#include "state_helpers.h"
+#include "world.h"
+#include "worldfactory.h"
+
+#include <nlohmann/json.hpp>
+#include <ostream>
+#include <sstream>
+#include <string>
+
+namespace {
+
+using nlohmann::json;
+
+/// A new character in a world of its own, without records.
+struct new_records {
+    new_records() {
+        get_avatar().set_save_id("records_" + get_pid_string());
+        see_own_land();
+        records::clear();
+    }
+    new_records(const new_records&) = delete;
+    auto operator=(const new_records&) -> new_records& = delete;
+    ~new_records() {
+        records::clear();
+        clear_all_state();
+    }
+    static auto diary_file() -> std::string {
+        return base64_encode(get_avatar().get_save_id() + "_diary") + ".json";
+    }
+
+    format_world place{save_format::V2_COMPRESSED_SQLITE3};
+};
+
+/// What the server has for the next save.
+auto on_server() -> json {
+    return g->get_active_world()
+        ->request("records_store.open", {{"player", base64_encode(get_avatar().get_save_id())}})
+        .result;
+}
+
+auto as_json(const records::pieces& now) -> json {
+    return {{"diary", now.diary}, {"log", now.log}, {"lines", now.lines}};
+}
+
+/// The three files of the save folder in the same form. A missing one counts as an empty one.
+auto on_disk() -> json {
+    auto& world = *g->get_active_world();
+    auto log = std::ostringstream{};
+    auto lines = std::ostringstream{};
+    auto diary = std::ostringstream{};
+    world.read_from_player_file(".log", [&](std::istream& in) { log << in.rdbuf(); });
+    world.read_from_player_file(".log.jsonl", [&](std::istream& in) { lines << in.rdbuf(); });
+    world.read_from_file(new_records::diary_file(), [&](std::istream& in) { diary << in.rdbuf(); });
+    return {{"diary", diary.str()}, {"log", log.str()}, {"lines", lines.str()}};
+}
+
+const auto nothing = json{{"diary", ""}, {"log", ""}, {"lines", ""}};
+
+} // namespace
+
+/// The server writes the files with the commit. The engine must not send other ones, so the commit
+/// with a foreign log fails as a whole, and the next one has the records without another set().
+TEST_CASE("the server writes the records with the save", "[records_store][save]") {
+    const auto fixture = new_records();
+    auto& world = *g->get_active_world();
+    REQUIRE(records_store::open());
+    CHECK(on_server() == nothing);
+    records::remember("portal_survived");
+    const auto now = as_json(records::save());
+    REQUIRE_FALSE(now.at("lines").get<std::string>().empty());
+    records_store::set(records::saved());
+    CHECK(on_server() == now);
+    CHECK(on_disk() == nothing);
+
+    world.start_save_tx();
+    world.write_to_player_file(".log", [](std::ostream& out) { out << "foreign"; });
+    CHECK_THROWS(world.commit_save_tx());
+    CHECK_FALSE(world.is_save_tx_active());
+    CHECK(on_disk() == nothing);
+
+    world.start_save_tx();
+    world.commit_save_tx();
+    CHECK(on_disk() == now);
+}
+
+/// The save of the player goes through the same path. A save that cannot start leaves the files as
+/// they were, and the next save has the lines from before and after the failure.
+TEST_CASE("a saved game leaves its records to the server", "[records_store][save]") {
+    const auto fixture = new_records();
+    auto& world = *g->get_active_world();
+    records::remember("portal_survived");
+    REQUIRE(g->save(false));
+    CHECK(records_store::is_held());
+    const auto first = as_json(records::saved());
+    CHECK(on_disk() == first);
+
+    records::remember("hibernates");
+    world.start_save_tx();
+    CHECK_FALSE(g->save(false));
+    world.rollback_save_tx();
+    CHECK(on_disk() == first);
+
+    records::remember("toxic_reaction");
+    REQUIRE(g->save(false));
+    const auto last = as_json(records::saved());
+    CHECK(on_disk() == last);
+    CHECK(last.at("lines").get<std::string>().contains("hibernates"));
+    CHECK(last.at("lines").get<std::string>().contains("toxic_reaction"));
+
+    // A load takes them up again from the save.
+    world.reopen();
+    REQUIRE(g->load(save_t::from_save_id(get_avatar().get_save_id())));
+    CHECK(records_store::is_held());
+    CHECK(as_json(records::save()) == last);
+}
+
+/// A game that failed to start is made again under the same name. The server also lets go of a
+/// dead character. Neither may leave its records to the next one.
+TEST_CASE("records end with a failed start and with the character", "[records_store][save]") {
+    const auto fixture = new_records();
+    auto& world = *g->get_active_world();
+    REQUIRE(records_store::open());
+    records::remember("portal_survived");
+    records_store::set(records::save());
+    if (GENERATE(true, false)) {
+        records_store::discard();
+    } else {
+        world.release_player_db();
+    }
+    CHECK_FALSE(records_store::is_held());
+    world.start_save_tx();
+    world.commit_save_tx();
+    CHECK(on_disk() == nothing);
+    REQUIRE(records_store::open());
+    CHECK(on_server() == nothing);
+}

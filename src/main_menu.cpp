@@ -11,6 +11,7 @@
 #include "engine_client/calculation.h"
 #include "engine_client/engine_client_component.h"
 #include "enums.h"
+#include "event/records_store.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -767,6 +768,8 @@ bool main_menu::new_character_tab()
     }
 
     if( !g->start_game() ) {
+        // The next try must not begin with the records of this one.
+        records_store::discard();
         return false;
     }
     cleanup.cancel();

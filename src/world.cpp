@@ -11,6 +11,7 @@
 #include "debug.h"
 #include "dimension_info.h"
 #include "engine_client/calculation.h"
+#include "event/records_store.h"
 #include "utils/file_name_limit.h"
 #include "filesystem.h"
 #include "game.h"
@@ -597,6 +598,7 @@ void world::release_player_db()
     request( "world.release_player", {{ "player", player_path() }} );
     // The server dropped what this character had not saved, and what it had read.
     overmap_notes::forget_changed();
+    records_store::forget();
 }
 
 auto world::rename_player( const std::string &from, const std::string &to ) -> bool
