@@ -249,6 +249,33 @@ TEST_CASE("the overmap store receives migrations across rows", "[overmap][overma
     save(om);
 }
 
+/// Loading a wide group splits it across submaps. Save the converted groups and reopen them.
+TEST_CASE("the store saves split monster groups", "[overmap][overmap_store][save]") {
+    const auto fixture = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto pos = point_abs_om(0, 0);
+    auto layers = nlohmann::json::array();
+    for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+        layers.push_back(nlohmann::json::array({{"forest", OMAPX * OMAPY}}));
+    }
+    const auto group = nlohmann::
+        json{{"type", "GROUP_ZOMBIE"}, {"radius", 2}, {"population", 90}, {"diffuse", true}};
+    const auto data = nlohmann::json{
+        {"layers", layers},
+        {"monster_map", nlohmann::json::array()},
+        {"monster_groups", {{group, {{100, 100, 0}}}}}};
+    REQUIRE(g->get_active_world()->write_overmap("", pos, [&](std::ostream& out) {
+        out << "# version 30\n" << data;
+    }));
+    auto& buffer = get_primary_overmapbuffer();
+    const auto& om = buffer.get(pos);
+    REQUIRE_FALSE(om.failed_to_load());
+    const auto adjacent = tripoint_abs_sm(101, 100, 0);
+    save(om);
+    reopen();
+    REQUIRE(buffer.groups_at(adjacent).size() == 1);
+    CHECK(buffer.groups_at(adjacent).front()->radius == 1);
+}
+
 /// An unknown terrain ID from a removed mod becomes omt_obsolete in memory and must reach the
 /// store so the overmap can still be saved.
 TEST_CASE(

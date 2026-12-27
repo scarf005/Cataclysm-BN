@@ -1876,6 +1876,9 @@ void overmap::add_mon_group(const mongroup& group) {
             project_remain<coords::om>(group.abs_pos).remainder_tripoint, group));
         return;
     }
+    // Loading can split a saved group before the overmap has a store session.
+    // Its first flush must replace the original bin, even if no group was borrowed.
+    groups_dirty = true;
     // diffuse groups use a circular area, non-diffuse groups use a rectangular area
     const int rad = std::max<int>(0, group.radius);
     const double total_area = group.diffuse ? std::pow(rad + 1, 2) : (rad * rad * M_PI + 1);
