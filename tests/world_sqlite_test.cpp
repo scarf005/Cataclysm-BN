@@ -3,6 +3,7 @@
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/lua_use_options.h"
 #include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
@@ -12,7 +13,7 @@
 #include "game.h"
 #include "init.h"
 #include "item.h"
-#include "iuse_actor.h"
+#include "iuse.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
@@ -21,7 +22,9 @@
 #include "map_helpers.h"
 #include "map_memory.h"
 #include "mcp/fresh_world.h"
+#include "mcp/lua_use_copy.h"
 #include "monster.h"
+#include "morale_store.h"
 #include "npc.h"
 #include "player_helpers.h"
 #include "safemode_ui.h"
@@ -540,8 +543,11 @@ TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][
     clear_all_state();
     auto& u = get_avatar();
     const auto old_id = u.get_save_id();
+    // A prior save may have handed morale to the server. Keep it under the real save id.
+    const auto held = morale_store::suspend();
     const auto cleanup = on_out_of_scope([&]() {
         u.set_save_id(old_id);
+        if (held) { morale_store::open(); }
         u.clear_map_memory();
         clear_all_state();
     });
@@ -555,12 +561,13 @@ TEST_CASE("a travel whose save failed leaves everyone in place", "[world][save][
     spawn_test_monster("mon_zombie", seat + tripoint(5, 0, 0)).set_hp(17);
     const auto npc_id = spawn_npc(seat + tripoint(0, 5, 0), "test_talker").getID();
 
-    auto device = item::spawn("test_rock");
-    auto travel = iuse_dimension_travel();
-    travel.destination = world_type_id("pocket_dimension");
-    travel.need_charges = 1;
+    auto device = item::spawn("test_portal_one_charge");
+    const auto& travel = lua_use_test::only_use("test_portal_one_charge");
     // Nothing but the save may stop this journey.
-    REQUIRE(travel.destination.is_valid());
+    const auto targets = cata::use_option_texts(
+        {.type = *device->type, .action = travel.type, .option = "destination"});
+    REQUIRE(targets.size() == 1);
+    REQUIRE(world_type_id(targets.front()).is_valid());
     REQUIRE(g->get_active_world()->info->world_save_format != save_format::V1);
     REQUIRE(g->get_current_dimension_id() == dimension_id());
     // An empty map memory writes no player file, so the long save id would go unused.

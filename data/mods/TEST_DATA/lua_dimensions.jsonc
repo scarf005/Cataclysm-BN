@@ -1,0 +1,30 @@
+[
+  {
+    "type": "TOOL",
+    "id": "test_portal",
+    "copy-from": "test_rag",
+    "name": "test portal",
+    "use_action": { "type": "dimension_travel", "destination": "pocket_dimension", "need_charges": 3 },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_portal_unset",
+    "copy-from": "test_portal",
+    "name": "test portal without a destination",
+    "use_action": { "type": "dimension_travel", "need_charges": 3 },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_portal_one_charge",
+    "copy-from": "test_portal",
+    "name": "test portal using one charge",
+    "use_action": { "type": "dimension_travel", "destination": "pocket_dimension", "need_charges": 1 },
+  },
+  {
+    "type": "TOOL",
+    "id": "test_pocket_key",
+    "copy-from": "test_rag",
+    "name": "test pocket key",
+    "use_action": { "type": "pocket_dimension", "entry_mapgen": "test_special_args", "lifetime_hours": 0.5 },
+  },
+]

@@ -1045,8 +1045,6 @@ void Item_factory::init()
     add_actor( std::make_unique<holster_actor>() );
     add_actor( std::make_unique<iuse_transform>() );
     add_actor( std::make_unique<place_monster_iuse>() );
-    add_actor( std::make_unique<iuse_dimension_travel>() );
-    add_actor( std::make_unique<iuse_pocket_dimension>() );
 
     // An empty dummy group, it will not spawn anything. However, it makes that item group
     // id valid, so it can be used all over the place without need to explicitly check for it.

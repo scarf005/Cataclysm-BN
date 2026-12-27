@@ -5,8 +5,9 @@
 #include "game.h"
 #include "item.h"
 #include "itype.h"
-#include "iuse_actor.h"
+#include "iuse.h"
 #include "map/map.h"
+#include "mcp/lua_use_copy.h"
 #include "monster.h"
 #include "mtype.h"
 #include "player.h"
@@ -84,17 +85,18 @@ TEST_CASE("dimension_travel_uses_charges_only_for_a_journey", "[iuse_actor]") {
         g->delete_dimension(dimension_id("pocket_dimension"));
         clear_all_state();
     });
-    auto actor = iuse_dimension_travel{};
-    actor.need_charges = 3;
-    CHECK(actor.use(you, device, false, you.bub_pos()) == 0);
-    actor.destination = world_type_id("pocket_dimension");
+    const auto& unset = lua_use_test::only_use("test_portal_unset");
+    CHECK(unset.use(you, device, false, you.bub_pos()) == 0);
+    const auto& actor = lua_use_test::only_use("test_portal");
+    CHECK_FALSE(actor.can_use(you, device, false, you.bub_pos()).success());
     CHECK(actor.use(you, device, false, you.bub_pos() + tripoint(5, 0, 0)) == 0);
     {
         auto& format = g->get_active_world()->info->world_save_format;
         const auto restore = restore_on_out_of_scope<save_format>(format);
         format = save_format::V1;
         CHECK(actor.use(you, device, false, you.bub_pos()) == 0);
-        CHECK(iuse_pocket_dimension{}.use(you, device, false, you.bub_pos()) == 0);
+        const auto& key = lua_use_test::only_use("test_pocket_key");
+        CHECK(key.use(you, device, false, you.bub_pos()) == 0);
     }
     REQUIRE(g->get_current_dimension_id() == dimension_id());
     CHECK(actor.use(you, device, false, you.bub_pos()) == 3);

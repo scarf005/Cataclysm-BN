@@ -14,6 +14,7 @@
 #include "iuse.h"
 #include "json.h"
 #include "mcp/client_screen_support.h"
+#include "mcp/lua_use_copy.h"
 #include "messages.h"
 #include "player.h"
 #include "state_helpers.h"
@@ -27,9 +28,16 @@
 #include <utility>
 #include <variant>
 
-namespace {
+auto lua_use_test::only_use(const std::string& id) -> const iuse_actor& {
+    const auto& actions = itype_id(id)->use_methods;
+    REQUIRE(actions.size() == 1);
+    const auto* actor = actions.begin()->second.get_actor_ptr();
+    REQUIRE(actor);
+    return *actor;
+}
 
-auto load_copy(const std::string& id, const std::string& name, const std::string& json)
+auto lua_use_test::load_copy(
+    const std::string& id, const std::string& name, const std::string& json)
     -> std::unique_ptr<iuse_actor> {
     // In a list, as in a file of a mod. The text of an object is lost if nothing follows it.
     auto stream = std::istringstream("[" + json + "]");
@@ -39,6 +47,8 @@ auto load_copy(const std::string& id, const std::string& name, const std::string
     copy->load(jsin.get_object());
     return copy;
 }
+
+namespace {
 
 using client_screen_test::snapshot_t;
 

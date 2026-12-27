@@ -88,6 +88,7 @@
 #include <vector>
 
 #include "dimension_info.h"
+#include "world.h"
 #include "map_iterator.h"
 #include "vehicle/vehicle.h"
 #include "overmap/overmap.h"
@@ -890,6 +891,13 @@ void cata::detail::reg_game_api( sol::state &lua )
     luna::set_fx( lib, "place_player_overmap_at", []( const tripoint_abs_omt & p ) -> void { g->place_player_overmap( p ); } );
     DOC( "Teleports player to local coordinates within active map" );
     luna::set_fx( lib, "place_player_local_at", []( const tripoint_bub_ms & p ) -> void { g->place_player( p ); } );
+    luna::set_fx( lib, "supports_dimensions", []() {
+        const auto *world = g->get_active_world();
+        return world && world->info->world_save_format != save_format::V1;
+    } );
+    luna::set_fx( lib, "is_world_type", []( const std::string & name ) {
+        return world_type_id( name ).is_valid();
+    } );
     DOC( "Returns the current dimension id. Empty string means the overworld." );
     luna::set_fx( lib, "get_current_dimension_id", []() -> std::string { return g->get_current_dimension_id().str(); } );
     DOC( "Moves the player into another dimension and loads the destination around required target_ms or target_omt." );

@@ -157,6 +157,7 @@ auto cata::item_uses_map::reg_overmapbuffer(luna::userlib& lib) -> void {
 
 auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
     reg_map_methods(lua);
+    reg_dimension_methods(lua);
     auto search = lua.get<sol::usertype<omt_find_params>>("OmtFindParams");
     DOC("Shows a text while the next search runs.");
     luna::set_fx(

@@ -17,13 +17,14 @@
 #include "iexamine.h"
 #include "input.h"
 #include "item.h"
-#include "iuse_actor.h"
+#include "iuse.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "map/submap.h"
 #include "map_iterator.h"
+#include "mcp/lua_use_copy.h"
 #include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmap_place.h"
@@ -335,18 +336,20 @@ TEST_CASE("a pocket dimension places its inside", "[overmap][dimension]") {
     g->place_player_overmap(tripoint_abs_omt::zero());
     const auto home = g->get_current_dimension_id();
     const auto start = you.abs_pos();
-    auto key = item::spawn(itype_id("test_rag"));
-    auto action = iuse_pocket_dimension();
+    auto key = item::spawn(itype_id("test_pocket_key"));
+    const auto& action = lua_use_test::only_use("test_pocket_key");
     const auto use = [&](const overmap_special_id& special) {
-        action.entry_mapgen = special.str();
-        return capture_debug_errors_during([&] { action.use(you, *key, false, you.bub_pos()); });
+        const auto copy = lua_use_test::load_copy(
+            "test_pocket_key", action.type,
+            R"({"lifetime_hours":0.5,"entry_mapgen":")" + special.str() + R"("})");
+        return capture_debug_errors_during([&] { copy->use(you, *key, false, you.bub_pos()); });
     };
     const auto origin = player_reality_bubble_origin();
     const auto cleanup = on_out_of_scope([&] {
         g->travel_to_dimension(home, world_type_id(), std::nullopt, origin);
         you.setpos(start);
         g->update_map(you);
-        g->delete_dimension(key->pocket_dim->id);
+        if (key->pocket_dim) { g->delete_dimension(key->pocket_dim->id); }
         clear_all_state();
     });
 
@@ -370,6 +373,23 @@ TEST_CASE("a pocket dimension places its inside", "[overmap][dimension]") {
     CHECK(key->pocket_dim->pocket_info->terrain_generated);
     const auto entry = project_to<coords::omt>(you.abs_pos());
     CHECK(get_overmapbuffer(dim).overmap_special_at(entry) == two_tiles);
+
+    // A temporary key starts its timer only on exit. A return visit reuses the same pocket.
+    auto& pocket = *key->pocket_dim->pocket_info;
+    REQUIRE(pocket.lifetime == 30_minutes);
+    CHECK_FALSE(pocket.last_player_exit);
+    CHECK(use(two_tiles).empty());
+    REQUIRE(g->get_current_dimension_id() == home);
+    CHECK(pocket.last_player_exit == calendar::turn);
+    CHECK(use(two_tiles).empty());
+    REQUIRE(g->get_current_dimension_id() == dim);
+    CHECK_FALSE(pocket.last_player_exit);
+    CHECK(use(two_tiles).empty());
+    REQUIRE(g->get_current_dimension_id() == home);
+    pocket.last_player_exit = calendar::turn - 30_minutes;
+    CHECK(action.can_use(you, *key, false, you.bub_pos()).success());
+    pocket.last_player_exit = calendar::turn - 30_minutes - 1_turns;
+    CHECK_FALSE(action.can_use(you, *key, false, you.bub_pos()).success());
 }
 
 /// A start in a building that no overmap around the start has. The first special with that terrain

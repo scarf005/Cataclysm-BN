@@ -12,6 +12,9 @@ auto reg_game_api(luna::userlib& lib) -> void;
 /// Adds functions to `overmapbuffer`.
 auto reg_overmapbuffer(luna::userlib& lib) -> void;
 
+/// Portal travel and persistent pocket data on keys.
+auto reg_dimension_methods(sol::state& lua) -> void;
+
 /// Adds methods to types that are registered already.
 auto reg_methods(sol::state& lua) -> void;
 
