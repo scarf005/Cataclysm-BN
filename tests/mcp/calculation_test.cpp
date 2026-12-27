@@ -1701,6 +1701,54 @@ TEST_CASE("the server chooses weighted walks on the overmap", "[calculation][ove
     }
 }
 
+/// Auto-travel delegates leg advancement and waypoint calculation to exp-server (`overmap.travel/1`).
+TEST_CASE("the server advances overmap travel legs", "[calculation][overmap][walk]") {
+    clear_all_state();
+    auto route = std::vector<tripoint_abs_omt>{
+        tripoint_abs_omt(-287, 214, 0),
+        tripoint_abs_omt(-288, 214, 0),
+        tripoint_abs_omt(-289, 214, 0)};
+
+    // First leg from start OMT targets the near edge of the intermediate OMT.
+    const auto first = overmap_walk::advance_travel({
+        .position = tripoint_abs_ms(-6926, 5148, 0),
+        .route = route,
+        .interrupted = false,
+        .leg_done = true,
+    });
+    REQUIRE(first.has_value());
+    CHECK_FALSE(first->arrived);
+    REQUIRE(first->target.has_value());
+    CHECK(*first->target == tripoint_abs_ms(-6912, 5148, 0));
+    CHECK(route == std::vector<tripoint_abs_omt>{
+                       tripoint_abs_omt(-287, 214, 0), tripoint_abs_omt(-288, 214, 0)});
+
+    // Second leg from the intermediate edge targets the centre of the final OMT.
+    const auto second = overmap_walk::advance_travel({
+        .position = tripoint_abs_ms(-6912, 5148, 0),
+        .route = route,
+        .interrupted = false,
+        .leg_done = true,
+    });
+    REQUIRE(second.has_value());
+    CHECK_FALSE(second->arrived);
+    REQUIRE(second->target.has_value());
+    CHECK(*second->target == tripoint_abs_ms(-6876, 5148, 0));
+    CHECK(route == std::vector<tripoint_abs_omt>{tripoint_abs_omt(-287, 214, 0)});
+
+    // Finishing the final leg beside an obstructed centre still counts as arrived when leg_done.
+    const auto done = overmap_walk::advance_travel({
+        .position = tripoint_abs_ms(-6875, 5148, 0),
+        .route = route,
+        .interrupted = false,
+        .leg_done = true,
+    });
+    REQUIRE(done.has_value());
+    CHECK(done->arrived);
+    CHECK_FALSE(done->target.has_value());
+    CHECK(route.empty());
+}
+
 /// Someone who comes back after years tells a change of morale for each half hour away. All went in
 /// one request, which was longer than the longest one, and the game ended when it loaded them.
 TEST_CASE("the morale of a long absence goes in several requests", "[calculation][morale]") {

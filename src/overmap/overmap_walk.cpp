@@ -19,6 +19,7 @@ using nlohmann::json;
 namespace {
 
 constexpr auto request_name = "overmap.walk/1";
+constexpr auto travel_request_name = "overmap.travel/1";
 /// The protocol bounds both the rectangle and the previous route.
 constexpr auto limit = 1 << 16;
 
@@ -26,10 +27,22 @@ auto distance(const int a, const int b) -> std::int64_t { return std::abs(std::i
 
 auto json_of(const tripoint_abs_omt& p) -> json { return {p.x(), p.y(), p.z()}; }
 
+auto json_of(const tripoint_abs_ms& p) -> json { return {p.x(), p.y(), p.z()}; }
+
 auto json_of(const std::vector<tripoint_abs_omt>& way) -> json {
     auto points = json::array();
     for (const auto& p : way) { points.push_back(json_of(p)); }
     return points;
+}
+
+auto ms_of(const json& at) -> tripoint_abs_ms {
+    if (!at.is_array() || at.size() != 3
+        || !std::ranges::all_of(at, [](const json& n) { return n.is_number_integer(); })) {
+        throw std::runtime_error("invalid travel target coordinates");
+    }
+    const auto p = tripoint_abs_ms(at.at(0).get<int>(), at.at(1).get<int>(), at.at(2).get<int>());
+    if (json_of(p) != at) { throw std::runtime_error("invalid travel target coordinates"); }
+    return p;
 }
 
 auto place_of(const json& at) -> tripoint_abs_omt {
@@ -143,4 +156,42 @@ auto overmap_walk::ask(overmapbuffer& overmaps, const choice& walk)
         way = read_way(answer, walk);
     });
     return way;
+}
+
+auto overmap_walk::advance_travel(const travel_step& step) -> std::optional<travel_answer> {
+    if (calculation::configured_server().port == 0 || step.route.size() > limit) {
+        return std::nullopt;
+    }
+    const auto input = json{
+        {"position", json_of(step.position)},
+        {"route", json_of(step.route)},
+        {"interrupted", step.interrupted},
+        {"leg_done", step.leg_done},
+    };
+    auto out = travel_answer{};
+    auto next_route = std::vector<tripoint_abs_omt>{};
+    calculation::demand(travel_request_name, input, [&](const json& answer) {
+        const auto status = answer.at("status").get<std::string>();
+        const auto& route = answer.at("route").get_ref<const json::array_t&>();
+        if (route.size() > step.route.size()) {
+            throw std::runtime_error("travel route grew");
+        }
+        next_route.clear();
+        next_route.reserve(route.size());
+        for (const auto& at : route) { next_route.push_back(place_of(at)); }
+        if (status == "target") {
+            out.target = ms_of(answer.at("target"));
+            out.arrived = false;
+        } else if (status == "arrived" || status == "idle") {
+            out.target.reset();
+            out.arrived = true;
+        } else if (status == "interrupted") {
+            out.target.reset();
+            out.arrived = false;
+        } else {
+            throw std::runtime_error("unknown travel status " + status);
+        }
+    });
+    step.route = std::move(next_route);
+    return out;
 }

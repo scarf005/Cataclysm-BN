@@ -53,6 +53,7 @@
 #include "magic/spell_targeting.h"
 #include "map/field_type.h"
 #include "map/map.h"
+#include "overmap/overmap_walk.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"
 #include "messages.h"
@@ -600,21 +601,35 @@ void activity_handlers::adv_inventory_do_turn( player_activity *, player *p )
 void activity_handlers::travel_do_turn( player_activity *act, player *p )
 {
     if( !p->omt_path.empty() ) {
-        p->omt_path.pop_back();
-        if( p->omt_path.empty() ) {
-            p->add_msg_if_player( m_info, _( "You have reached your destination." ) );
-            act->set_to_null();
-            return;
-        }
-        const tripoint_abs_omt next_omt = p->omt_path.back();
         tripoint_abs_ms waypoint;
-        if( p->omt_path.size() == 1 ) {
-            // if next omt is the final one, target its midpoint
-            waypoint = midpoint( project_bounds<coords::ms>( next_omt ) );
+        if( const auto step = overmap_walk::advance_travel( {
+                .position = p->abs_pos(),
+                .route = p->omt_path,
+                .interrupted = false,
+                .leg_done = true,
+            } ) ) {
+            if( step->arrived || !step->target ) {
+                p->add_msg_if_player( m_info, _( "You have reached your destination." ) );
+                act->set_to_null();
+                return;
+            }
+            waypoint = *step->target;
         } else {
-            // otherwise target the middle of the edge nearest to our current location
-            const auto cur_omt_mid = midpoint( project_bounds<coords::ms>( p->abs_omt_pos() ) );
-            waypoint = clamp( cur_omt_mid, project_bounds<coords::ms>( next_omt ) );
+            p->omt_path.pop_back();
+            if( p->omt_path.empty() ) {
+                p->add_msg_if_player( m_info, _( "You have reached your destination." ) );
+                act->set_to_null();
+                return;
+            }
+            const tripoint_abs_omt next_omt = p->omt_path.back();
+            if( p->omt_path.size() == 1 ) {
+                // if next omt is the final one, target its midpoint
+                waypoint = midpoint( project_bounds<coords::ms>( next_omt ) );
+            } else {
+                // otherwise target the middle of the edge nearest to our current location
+                const auto cur_omt_mid = midpoint( project_bounds<coords::ms>( p->abs_omt_pos() ) );
+                waypoint = clamp( cur_omt_mid, project_bounds<coords::ms>( next_omt ) );
+            }
         }
         map &here = get_map();
         // TODO: fix point types

@@ -27,4 +27,20 @@ struct choice {
 auto ask(overmapbuffer& overmaps, const choice& walk)
     -> std::optional<std::vector<tripoint_abs_omt>>;
 
+struct travel_step {
+    tripoint_abs_ms position;
+    std::vector<tripoint_abs_omt>& route;
+    bool interrupted = false;
+    bool leg_done = false;
+};
+
+struct travel_answer {
+    std::optional<tripoint_abs_ms> target;
+    bool arrived = false;
+};
+
+/// Advance an overmap walking route via exp-server (`overmap.travel/1`), updating `route` in place.
+/// Returns nullopt only when no calculation server is configured or the route exceeds the limit.
+auto advance_travel(const travel_step& step) -> std::optional<travel_answer>;
+
 } // namespace overmap_walk
