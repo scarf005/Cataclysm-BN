@@ -4397,6 +4397,10 @@ bool game::load( const save_t &name )
         { "stats", save_file }, { "achievements", save_file },
         { "log", log_file }, { "lines", lines_file }, { "diary", diary_file( u ) }
     } );
+    // Stop before the server tries to open a file that the game just failed to read.
+    if( !get_active_world()->loaded_whole() ) {
+        return false;
+    }
     // The server takes up the same files. The game still reads them itself, because the answer of the
     // server has no trace of damaged bytes, which the player must hear of.
     records_store::open();

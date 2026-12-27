@@ -279,7 +279,11 @@ TEST_CASE("a file that is lost after the check stops the load", "[save][load][un
          {".sav", "master.gsav", "dimension_data.gsav", "lua_state.json", ".log", ".log.jsonl"}) {
         CAPTURE(name);
         const auto path = own.file(name);
-        if (!file_exist(path)) { put(path, "{}"); }
+        if (!file_exist(path)) {
+            // Empty memorial files can be absent. An empty object is not a memorial entry.
+            const auto memorial = path.ends_with(".log") || path.ends_with(".log.jsonl");
+            put(path, memorial ? "" : "{}");
+        }
         const auto good = bytes(path);
         REQUIRE(world->ready_to_load(id));
         world->reopen();
@@ -1171,10 +1175,9 @@ auto menu_load_is_refused(const std::string& method) -> void {
     const auto row = "entry:" + std::to_string(std::ranges::distance(saves.begin(), found));
     // The menu keeps the last world and character in a file.
     const auto writes = on_out_of_scope([] { world_generator->save_last_world_info(); });
-    const auto last_world =
-        restore_on_out_of_scope<std::string>(world_generator->last_world_name);
-    const auto last_character =
-        restore_on_out_of_scope<std::string>(world_generator->last_character_name);
+    const auto last_world = restore_on_out_of_scope<std::string>(world_generator->last_world_name);
+    const auto last_character = restore_on_out_of_scope<std::string>(
+        world_generator->last_character_name);
     auto loaded = false;
     auto popups = std::string{};
     const auto load = [&] {
@@ -1183,14 +1186,14 @@ auto menu_load_is_refused(const std::string& method) -> void {
         auto chosen = false;
         popups.clear();
         const auto told = capture_debugmsg_during([&] {
-            open_stack(
-                [&] { loaded = (menu.*native_member(refused_menu_load_member{}))(name); },
-                [&](const snapshot_t& snapshot, const ec::screen_view&) {
-                    // The list of characters comes first, and any screen after it is a popup.
-                    if (!std::exchange(chosen, true)) { return choose(snapshot, row); }
-                    popups += top_json().dump();
-                    return input_event(' ', input_event_t::keyboard);
-                });
+            open_stack([&] { loaded = (menu.*native_member(refused_menu_load_member{}))(name); },
+                       [&](const snapshot_t& snapshot, const ec::screen_view&) {
+                           // The list of characters comes first, and any screen after it is a
+                           // popup.
+                           if (!std::exchange(chosen, true)) { return choose(snapshot, row); }
+                           popups += top_json().dump();
+                           return input_event(' ', input_event_t::keyboard);
+                       });
         });
         popups = squeezed(std::move(popups));
         return told;
