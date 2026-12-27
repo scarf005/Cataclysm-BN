@@ -9,6 +9,7 @@
 #include "item.h"
 #include "map/map.h"
 #include "map_helpers.h"
+#include "map_iterator.h"
 #include "memory_fast.h"
 #include "messages.h"
 #include "mondeath.h"
@@ -338,4 +339,78 @@ TEST_CASE("the avatar feels less guilty with each kill", "[monster][lua][mdeath]
     }
     SECTION("too far away") { CHECK(kill(6, -10) == 0); }
     SECTION("not by a blow") { CHECK(kill(2, 10) == 0); }
+}
+
+/// A normal corpse keeps the damage from the final blow and the monster's saved identity.
+TEST_CASE("normal death preserves the named corpse and its state", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_zombie", 5);
+    const auto pos = mon.bub_pos();
+    mon.unique_name = "Remy";
+    mon.add_effect(efftype_id("no_ammo"), 1_minutes);
+    mon.set_hp(-mon.get_hp_max());
+    mon.die(&get_avatar());
+    REQUIRE(count_items_at(pos, is_corpse) == 1);
+    for (const auto* it : get_map().i_at(pos)) {
+        if (it->is_corpse()) {
+            CHECK(it->damage() == 2500);
+            CHECK(it->get_var("no_ammo") == "no_ammo");
+            CHECK(it->tname().find("Remy") != std::string::npos);
+        }
+    }
+}
+
+/// A wreck with no valid item type must leave the map untouched and emit no Lua error.
+TEST_CASE("missing robot wrecks are harmless", "[monster][lua][mdeath]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_vanisher", 5);
+    REQUIRE_FALSE(itype_id("broken_test_vanisher").is_valid());
+    REQUIRE(capture_debugmsg_during([&] { mdeath::run("BROKEN", mon); }).empty());
+    CHECK(get_map().i_at(mon.bub_pos()).empty());
+}
+
+/// A robot with a gun drops its remaining rounds in a magazine alongside the damaged wreck.
+TEST_CASE("a broken robot returns its ammunition", "[monster][lua][mdeath][lua_wreck]") {
+    clear_all();
+    auto& mon = spawn_east("mon_secubot", 5);
+    const auto pos = mon.bub_pos();
+    mon.ammo[itype_id("556")] = 9;
+    mon.set_hp(-mon.get_hp_max());
+    mon.die(nullptr);
+    CHECK(
+        count_items_at(
+            pos,
+            [](const item& it) {
+                return it.typeId() == itype_id("broken_secubot") && it.damage() == 2500;
+            })
+        == 1);
+    CHECK(
+        count_items_at(
+            pos,
+            [](const item& it) {
+                return it.is_magazine() && it.ammo_current() == itype_id("556")
+                    && it.ammo_remaining() == 9;
+            })
+        == 1);
+}
+
+/// Excess damage replaces the ordinary corpse with a pulped one and scatters the harvest.
+TEST_CASE(
+    "overkill scatters chunks and leaves one pulped corpse", "[monster][lua][mdeath][lua_chunks]") {
+    clear_all();
+    auto& mon = spawn_east("mon_test_zombie", 8);
+    const auto pos = mon.bub_pos();
+    mon.set_hp(-3 * mon.get_hp_max());
+    mon.die(nullptr);
+    REQUIRE(count_items_at(pos, is_corpse) == 1);
+    CHECK(
+        count_items_at(
+            pos,
+            [](const item& it) { return it.has_flag(flag_id("GIBBED")) && it.damage() == 4000; })
+        == 1);
+    auto chunks = 0;
+    for (const auto& tile : get_map().points_in_radius(pos, 4)) {
+        chunks += count_items_at(tile, [](const item& it) { return !it.is_corpse(); });
+    }
+    CHECK(chunks > 0);
 }

@@ -1,5 +1,4 @@
 -- What monsters do when they die, keyed by the id that monster JSON names in `death_function`.
--- `NORMAL`, `SPLATTER` and `BROKEN`, which most monsters share, are in the engine.
 
 ---@class MonsterDeathParams
 ---@field monster Monster the one that died. A lookup by tile does not find it any more
@@ -46,7 +45,7 @@ local flag_pred3 = JsonTraitFlagId.new("PRED3")
 local flag_pred4 = JsonTraitFlagId.new("PRED4")
 
 ---@type table<string, fun(params: MonsterDeathParams)>
-local deaths = {}
+local deaths = require("lua/monster_remains")
 
 ---Whether nothing else happens when it dies, so that no corpse is left either.
 ---@return boolean
