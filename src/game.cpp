@@ -4618,7 +4618,8 @@ bool game::save_uistate_data() const
 bool game::save( bool quitting )
 {
     world *world = get_active_world();
-    if( !world ) {
+    // A hook can request another save. Reject it before touching the first save's stores.
+    if( !world || world->is_save_tx_active() ) {
         return false;
     }
     if( saving_blocked_by_failed_load ) {
@@ -4641,7 +4642,6 @@ bool game::save( bool quitting )
         morale_store::open();
         world->start_save_tx();
     } catch( const std::exception &err ) {
-        // Not in the block below, because a hook of the save can ask for another one.
         popup( _( "Failed to save game data: %s" ), err.what() );
         return false;
     }

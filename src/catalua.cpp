@@ -32,7 +32,9 @@ constexpr int LUA_API_VERSION = 2;
 
 #include "action_time_scale.h"
 #include "bionics.h"
+#include "cata_utility.h"
 #include "catalua_console.h"
+#include "catalua/save_hook.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_hooks.h"
 #include "catalua/catalua_icallback_actor.h"
@@ -257,7 +259,6 @@ bool save_world_lua_state( const world *world, const std::string &path )
 
     const mod_management::t_mod_list &mods = world_generator->active_world->info->active_mod_order;
     sol::table t = get_mod_storage_table( state );
-    run_on_game_save_hooks( state );
     const auto ret = world->write_to_file( path, [&]( std::ostream & stream ) {
         JsonOut jsout( stream );
         jsout.start_object();
@@ -1517,8 +1518,17 @@ void lua_state_deleter::operator()( lua_state *state ) const
     delete state;
 }
 
+namespace
+{
+thread_local auto running_save_hook = false;
+} // namespace
+
+auto in_save_hook() -> bool { return running_save_hook; }
+
 void run_on_game_save_hooks( lua_state &state )
 {
+    const auto restore = restore_on_out_of_scope<bool>( running_save_hook );
+    running_save_hook = true;
     run_hooks( "on_game_save", nullptr, { .state = &state } );
 }
 

@@ -1,5 +1,9 @@
 #include "avatar.h"
+#include "calendar.h"
+#include "cata_utility.h"
 #include "catacharset.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "engine_client/calculation.h"
 #include "event/records.h"
@@ -7,6 +11,8 @@
 #include "filesystem.h"
 #include "fresh_world.h"
 #include "game.h"
+#include "init.h"
+#include "morale_types.h"
 #include "state_helpers.h"
 #include "world.h"
 #include "worldfactory.h"
@@ -168,4 +174,47 @@ TEST_CASE("records follow a renamed player immediately", "[records_store][save]"
     you.set_save_id(name);
     CHECK(records_store::is_held());
     CHECK(on_server() == before);
+}
+
+/// A save hook runs once, inside the transaction. Call the real Lua bindings and check that
+/// rejected changes reach neither the save nor the next turn.
+TEST_CASE(
+    "save hooks cannot change held morale or records", "[records_store][morale_store][save][lua]") {
+    const auto fixture = new_records();
+    auto& you = get_avatar();
+    you.add_morale(MORALE_FOOD_GOOD, 20, 100, 1_hours, 30_minutes);
+    records::remember("portal_survived");
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    auto hooks = lua["game"]["hooks"].get<sol::table>();
+    const auto previous = hooks["on_game_save"].get<sol::object>();
+    const auto restore = on_out_of_scope([&] { hooks["on_game_save"] = previous; });
+    const auto script = lua.safe_script(R"(
+        local result = { calls = 0 }
+        game.hooks.on_game_save = { function()
+            result.calls = result.calls + 1
+            local you = gapi.get_avatar()
+            local food = MoraleTypeDataId.new("morale_food_good")
+            local hour = TimeDuration.from_minutes(60)
+            local function attempt(fn, ...)
+                local ok, err = pcall(fn, ...)
+                return ok and "accepted" or tostring(err)
+            end
+            result.add = attempt(you.add_morale, you, food, 30, 100, hour, hour, false)
+            result.remove = attempt(you.rem_morale, you, food)
+            result.clear = attempt(you.clear_morale, you)
+            result.remember = attempt(gapi.remember, "hibernates")
+        end }
+        return result
+    )");
+    REQUIRE(script.valid());
+    const auto result = script.get<sol::table>();
+    REQUIRE(g->save(false));
+    CHECK(result.get<int>("calls") == 1);
+    for (const auto* action : {"add", "remove", "clear", "remember"}) {
+        CAPTURE(action);
+        CHECK_THAT(result.get<std::string>(action), Catch::Contains("while a save is open"));
+    }
+    CHECK(you.get_morale(MORALE_FOOD_GOOD) == 20);
+    CHECK_FALSE(records::save().lines.contains("hibernates"));
+    CHECK(on_disk() == as_json(records::saved()));
 }
