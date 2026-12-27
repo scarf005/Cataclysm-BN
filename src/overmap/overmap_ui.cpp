@@ -25,7 +25,6 @@
 #include "game/world_type.h"
 #include "game_client/client_interaction.h"
 #include "game_constants.h"
-#include "game_ui.h"
 #include "hash_utils.h"
 #include "input.h"
 #include "int_id.h"
@@ -1174,8 +1173,6 @@ static auto display(const tripoint_abs_omt& orig, const draw_data_t& data = draw
         OVERMAP_WINDOW_WIDTH = TERMX - OVERMAP_LEGEND_WIDTH;
         OVERMAP_WINDOW_TERM_WIDTH = OVERMAP_WINDOW_WIDTH;
         OVERMAP_WINDOW_TERM_HEIGHT = OVERMAP_WINDOW_HEIGHT;
-
-        to_overmap_font_dimension(OVERMAP_WINDOW_WIDTH, OVERMAP_WINDOW_HEIGHT);
 
         g->w_overmap = catacurses::newwin(OVERMAP_WINDOW_HEIGHT, OVERMAP_WINDOW_WIDTH, point_zero);
 

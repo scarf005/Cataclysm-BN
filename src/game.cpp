@@ -4895,30 +4895,6 @@ shared_ptr_fast<ui_adaptor> game::create_or_get_main_ui_adaptor()
             TERRAIN_WINDOW_TERM_WIDTH = TERRAIN_WINDOW_WIDTH;
             TERRAIN_WINDOW_TERM_HEIGHT = TERRAIN_WINDOW_HEIGHT;
 
-            /**
-             * In tiles mode w_terrain can have a different font (with a different
-             * tile dimension) or can be drawn by cata_tiles which uses tiles that again
-             * might have a different dimension then the normal font used everywhere else.
-             *
-             * TERRAIN_WINDOW_WIDTH/TERRAIN_WINDOW_HEIGHT defines how many squares can
-             * be displayed in w_terrain (using it's specific tile dimension), not
-             * including partially drawn squares at the right/bottom. You should
-             * use it whenever you want to draw specific squares in that window or to
-             * determine whether a specific square is draw on screen (or outside the screen
-             * and needs scrolling).
-             *
-             * TERRAIN_WINDOW_TERM_WIDTH/TERRAIN_WINDOW_TERM_HEIGHT defines the size of
-             * w_terrain in the standard font dimension (the font that everything else uses).
-             * You usually don't have to use it, expect for positioning of windows,
-             * because the window positions use the standard font dimension.
-             *
-             * The code here calculates size available for w_terrain, caps it at
-             * max_view_size (the maximal view range than any character can have at
-             * any time).
-             * It is stored in TERRAIN_WINDOW_*.
-             */
-            to_map_font_dimension( TERRAIN_WINDOW_WIDTH, TERRAIN_WINDOW_HEIGHT );
-
             // Position of the player in the terrain window, it is always in the center
             POSX = TERRAIN_WINDOW_WIDTH / 2;
             POSY = TERRAIN_WINDOW_HEIGHT / 2;
@@ -5169,7 +5145,6 @@ void game::draw_panels( bool force_draw )
                 if( panel.always_draw || draw_this_turn ) {
                     const auto w = catacurses::newwin( h, panel.get_width(),
                                                        point( sidebar_right ? TERMX - panel.get_width() : 0, y ) );
-                    cache_window_pixels( w );
                     panel.draw( u, w );
                 }
                 if( show_panel_adm ) {
@@ -11191,10 +11166,6 @@ static void centerlistview( const tripoint_rel_ms &active_item_position, int ui_
             // if and only if that difference is greater than zero, use that as offset
             int right_offset = sidebar_right_adjusted > 0 ? sidebar_right_adjusted : 0;
 
-            // Convert offset to tile counts, calculate adjusted terrain window width
-            // This lets us account for possible differences in terrain width between
-            // the normal sidebar and the list-all-whatever display.
-            to_map_font_dim_width( right_offset );
             int terrain_width = TERRAIN_WINDOW_WIDTH - right_offset;
 
             if( pos.x() < 0 ) {
