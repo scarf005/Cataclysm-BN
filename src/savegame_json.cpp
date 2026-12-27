@@ -808,6 +808,10 @@ void Character::load( const JsonObject &data )
         inv.json_load_items( *invin );
     }
 
+    // A template without body parts or legacy HP still needs a right arm to hold the weapon.
+    if( get_body().empty() ) {
+        set_body();
+    }
     remove_primary_weapon( );
     detached_ptr<item> weap;
     data.read( "weapon", weap );

@@ -3,6 +3,7 @@
 #include "engine_client/calculation.h"
 #include "filesystem.h"
 #include "game.h"
+#include "game/bodypart.h"
 #include "game/creation.h"
 #include "item.h"
 #include "itype.h"
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -246,6 +248,61 @@ TEST_CASE("a_new_character_starts_with_the_morale_of_its_traits", "[new_characte
     const auto is = [&](const std::string& id) { return id == trait; };
     CHECK(ch.get_morale(MORALE_PERM_OPTIMIST) == (is("OPTIMISTIC") ? 9 : 0));
     CHECK(ch.get_morale(morale_type("morale_perm_badtemper")) == (is("BADTEMPER") ? -9 : 0));
+}
+
+/// A transfer without body parts or legacy HP needs a right arm before the loader equips the
+/// saved knife. An avatar created before game data loaded can start with no body at all.
+TEST_CASE(
+    "a transfer restores a missing body before wielding", "[new_character][transfer_template]") {
+    clear_all_state();
+    const auto old_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
+    g->scen = scenario::generic();
+    auto source = avatar{};
+    REQUIRE_FALSE(source.set_primary_weapon(item::spawn("pockknife")));
+    auto points = points_left{};
+    points.limit = points_left::TRANSFER;
+    auto out = std::ostringstream{};
+    auto writer = JsonOut(out);
+    source.write_template(writer, points);
+    auto saved = nlohmann::json::parse(out.str());
+    auto& person = saved.at(1);
+    auto loaded = avatar{};
+    const auto omitted = GENERATE(false, true);
+    CAPTURE(omitted);
+    if (omitted) {
+        person.erase("body");
+        loaded.get_body().clear();
+    } else {
+        person["body"] = nlohmann::json::object();
+    }
+
+    auto text = std::istringstream(saved.dump());
+    auto reader = JsonIn(text);
+    auto restored = points_left{};
+    loaded.read_template(reader, restored);
+    CHECK(restored.limit == points_left::TRANSFER);
+    CHECK(loaded.get_body().size() == source.get_body().size());
+    CHECK(loaded.primary_weapon().typeId() == itype_id("pockknife"));
+}
+
+/// A full reroll keeps the transfer point limit. Check that both actions give the new survivor
+/// a fresh arm even when the transferred survivor was wounded.
+TEST_CASE("rerolling a transfer starts with a fresh body", "[new_character][transfer_template]") {
+    clear_all_state();
+    const auto old_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
+    g->scen = scenario::generic();
+    const auto action = GENERATE("REROLL_CHARACTER", "REROLL_CHARACTER_WITH_SCENARIO");
+    CAPTURE(action);
+    auto ch = avatar{};
+    const auto arm = bodypart_str_id("arm_r");
+    const auto fresh_hp = ch.get_part_hp_cur(arm);
+    ch.set_part_hp_cur(arm, 1);
+    auto points = points_left{};
+    points.limit = points_left::TRANSFER;
+    REQUIRE(creation::reroll(ch, points, action));
+    CHECK(points.limit == points_left::TRANSFER);
+    REQUIRE(ch.get_body().contains(arm));
+    CHECK(ch.get_part_hp_cur(arm) == fresh_hp);
 }
 
 /// Transferred characters start on the overview. It has no appearance reroll.

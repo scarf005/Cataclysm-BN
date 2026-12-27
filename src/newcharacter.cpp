@@ -603,7 +603,7 @@ bool avatar::create( character_type type, const std::string &tempname )
                              "Saving will overwrite the already existing character.\n\n"
                              "Continue anyways?" ), name );
     };
-    if( points.limit != points_left::TRANSFER ) {
+    if( points.limit != points_left::TRANSFER || get_body().empty() ) {
         set_body();
     }
     const bool allow_reroll = true;
