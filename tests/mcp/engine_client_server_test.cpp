@@ -1315,8 +1315,20 @@ TEST_CASE("Lua chooses the squares of a squad and the engine checks them", "[mcp
     lua.script(R"(game.mod_runtime["bn"].squad_deploy.assign = function() end)");
     CHECK(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("error"));
     CHECK(scene.is_nobody_deployed());
-    lua.script(R"(game.mod_runtime["bn"].squad_deploy.assign = function() return { 2, 1 } end)");
-    CHECK(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("result"));
+    lua.script(R"(
+        local policy = game.mod_runtime["bn"].squad_deploy
+        policy.retry = TimeDuration.from_turns(17)
+        policy.assign = function(params)
+            assert(#params.assigned == #params.members)
+            assert(params.assigned[1] ~= params.assigned[2])
+            for i, slot in ipairs(params.assigned) do
+                assert(params.slots[slot] and params.members[i].costs[slot])
+            end
+            return { 2, 1 }
+        end
+    )");
+    REQUIRE(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("result"));
+    CHECK(scene.members.front()->deployment->retry == 17_turns);
     CHECK(squad_deploy::current(*scene.members[1])->target
           == map_local_to_abs(g->m, scene.center + point_rel_ms(6, 0)));
 }

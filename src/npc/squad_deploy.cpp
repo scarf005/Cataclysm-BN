@@ -6,7 +6,7 @@
 #include "catalua/catalua_impl.h"
 #include "catalua_sol.h"
 #include "creature.h"
-#include "exp_squad.h"
+#include "engine_client/calculation.h"
 #include "game.h"
 #include "game/map_constants.h"
 #include "init.h"
@@ -22,13 +22,17 @@
 #include "vehicle/vpart_position.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <utility>
 
 namespace {
@@ -37,6 +41,59 @@ using squad_deploy::deployment;
 using squad_deploy::progress;
 
 const auto effect_npc_suspend = efftype_id("npc_suspend");
+
+using json = nlohmann::json;
+enum class action { hold, advance, retry, defend };
+
+struct rules {
+    std::array<action, 16> actions;
+    int radius;
+    int max_misses;
+    time_duration retry;
+};
+
+auto rule_integer(const json& value) -> int {
+    if (!value.is_number_unsigned()
+        || value.get<json::number_unsigned_t>() > std::numeric_limits<int>::max()) {
+        throw std::runtime_error("expected a nonnegative integer");
+    }
+    return value.get<int>();
+}
+
+/// The server evaluates all combinations of the four facts. Only the immutable results are cached,
+/// so a turn needs no round trip and Lua overrides remain reloadable.
+auto server_rules() -> const rules& {
+    static const auto shared = [] {
+        auto result = rules{};
+        calculation::demand("squad.rules/1", json::object(), [&](const json& answer) {
+            const auto& actions = answer.at("actions");
+            if (!actions.is_array() || actions.size() != result.actions.size()) {
+                throw std::runtime_error("wrong squad action table size");
+            }
+            for (auto&& [entry, name] : std::views::zip(result.actions, actions)) {
+                if (name == "hold") {
+                    entry = action::hold;
+                } else if (name == "advance") {
+                    entry = action::advance;
+                } else if (name == "retry") {
+                    entry = action::retry;
+                } else if (name == "defend") {
+                    entry = action::defend;
+                } else {
+                    throw std::runtime_error("unknown squad action");
+                }
+            }
+            result.radius = rule_integer(answer.at("radius"));
+            result.max_misses = rule_integer(answer.at("max_misses"));
+            result.retry = time_duration::from_turns(rule_integer(answer.at("retry")));
+            if (result.radius > SEEX || result.max_misses == 0 || result.retry <= 0_turns) {
+                throw std::runtime_error("invalid squad policy defaults");
+            }
+        });
+        return result;
+    }();
+    return shared;
+}
 
 /// Read the policy once per order. The engine bounds the size of the search.
 struct policy {
@@ -54,9 +111,15 @@ auto active_policy() -> std::expected<policy, std::string> {
         state->lua["game"]["cata_internal"]["mod_runtime"][core]["squad_deploy"]
             .get<sol::optional<sol::table>>();
     if (!options) { return std::unexpected(std::string{_("Missing squad deployment policy.")}); }
-    const auto radius = options->get<sol::optional<int>>("radius");
-    const auto misses = options->get<sol::optional<int>>("max_misses");
-    const auto retry = options->get<sol::optional<time_duration>>("retry");
+    const auto& defaults = server_rules();
+    const auto setting = [&]<typename T>(const char* name, T fallback) -> sol::optional<T> {
+        const auto value = options->get<sol::object>(name);
+        if (!value.valid()) { return fallback; }
+        return value.as<sol::optional<T>>();
+    };
+    const auto radius = setting("radius", defaults.radius);
+    const auto misses = setting("max_misses", defaults.max_misses);
+    const auto retry = setting("retry", defaults.retry);
     const auto assign = options->get<sol::optional<sol::protected_function>>("assign");
     // Never enumerate more than a submap in each direction or accept a nonpositive interval.
     if (!radius || *radius < 0 || *radius > SEEX || !misses || *misses <= 0 || !retry
@@ -200,12 +263,41 @@ auto find_choices(const formation& plan) -> std::expected<choices, std::string> 
     return result;
 }
 
+/// The request is in ascending NPC id order. Slots follow the offer order and start at one in Lua.
+auto assign_posts(const formation& plan, const choices& offered) -> std::vector<int> {
+    auto members = json::array();
+    for (const auto& [who, costs] : std::views::zip(plan.members, offered.costs)) {
+        auto row = json(offered.slots.size(), nullptr);
+        for (const auto& [slot, steps] : costs) { row[slot] = steps; }
+        members.push_back({{"npc_id", who->getID().get_value()}, {"costs", std::move(row)}});
+    }
+    auto result = std::vector<int>{};
+    const auto input = json{{"members", std::move(members)}};
+    calculation::demand("squad.assign/1", input, [&](const json& answer) {
+        const auto& assigned = answer.at("assigned");
+        if (assigned.is_null()) { return; }
+        if (!assigned.is_array() || assigned.size() != plan.members.size()) {
+            throw std::runtime_error("invalid squad assignment length");
+        }
+        for (const auto& [item, costs] : std::views::zip(assigned, offered.costs)) {
+            const auto slot = rule_integer(item);
+            if (slot < 1 || !costs.contains(static_cast<std::size_t>(slot - 1))
+                || std::ranges::contains(result, slot)) {
+                throw std::runtime_error("invalid squad post");
+            }
+            result.push_back(slot);
+        }
+    });
+    return result;
+}
+
 /// Asks the current Lua code of the game which slot each member takes. A reload replaces it.
 auto ask_lua(const formation& plan, const choices& offered)
     -> std::expected<std::vector<std::size_t>, std::string> {
     const auto failed = [](const std::string& reason) {
         return std::unexpected(string_format(_("The squad has no plan: %s"), reason));
     };
+    const auto posts = assign_posts(plan, offered);
     auto& lua = DynamicDataLoader::get_instance().lua->lua;
     const auto& members = plan.members;
     try {
@@ -220,8 +312,9 @@ auto ask_lua(const formation& plan, const choices& offered)
         for (const auto& at : offered.slots) {
             slots.add(cata::detail::lua_coords::to_lua(map_local_to_abs(get_map(), at)));
         }
-        auto answer = sol::protected_function_result{
-            plan.rules.assign(lua.create_table_with("members", lua_members, "slots", slots))};
+        auto params = lua.create_table_with("members", lua_members, "slots", slots);
+        if (!posts.empty()) { params["assigned"] = sol::as_table(posts); }
+        auto answer = sol::protected_function_result{plan.rules.assign(params)};
         check_func_result(answer);
         const auto assigned = answer.get<sol::optional<sol::table>>();
         if (!assigned) {
@@ -428,22 +521,20 @@ auto squad_deploy::take_turn(npc& who) -> bool {
             }
         }
     }
-    const auto action = exp_squad_decide({
-        .at_post = arrived,
-        .blocked = order.blocked,
-        .retry_due = order.blocked && action_time_scale::once_every_this_tick(order.retry),
-        .adjacent_hostile = enemy != nullptr,
-    });
+    // Bit order is part of squad.rules/1.
+    const auto retry_due = order.blocked && action_time_scale::once_every_this_tick(order.retry);
+    const auto facts =
+        (arrived ? 8U : 0U) | (order.blocked ? 4U : 0U) | (retry_due ? 2U : 0U) | (enemy ? 1U : 0U);
     const auto before = who.get_moves();
-    switch (action) {
-        case EXP_SQUAD_DEFEND:
+    switch (server_rules().actions[facts]) {
+        case action::defend:
             if (enemy) { who.melee_attack(*enemy, false); }
             break;
-        case EXP_SQUAD_RETRY:
-        case EXP_SQUAD_ADVANCE:
+        case action::retry:
+        case action::advance:
             advance(who);
             break;
-        case EXP_SQUAD_HOLD:
+        case action::hold:
             break;
     }
     // Waiting and vetoed actions must end the step, never fall through to autonomous work.

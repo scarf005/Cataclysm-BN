@@ -1,10 +1,8 @@
 //! Scans over the flat per-level grids of a tile map. A grid stores whole columns: the square
 //! `(x, y)` is at `x * height + y`. Nothing here knows a game, so any engine can call it.
 
-mod draft;
 pub mod ffi;
 pub mod fields;
-pub mod squad;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
