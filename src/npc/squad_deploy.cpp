@@ -376,22 +376,28 @@ auto squad_deploy::take_turn(npc& who) -> bool {
     auto& order = *who.deployment;
     const bool arrived = who.abs_pos() == order.target;
     if (arrived) { order.blocked = false; }
-    auto* const enemy = who.current_target();
-    const bool adjacent =
-        enemy && !enemy->is_dead_state() && enemy->bub_pos().z() == who.bub_pos().z()
-        && rl_dist(who.bub_pos(), enemy->bub_pos()) == 1
-        && who.attitude_to(*enemy) == Attitude::A_HOSTILE
-        && !who.rules.has_flag(ally_rule::forbid_engage);
+    // The ordinary AI can decline pursuit even when someone beside the post attacks.
+    Creature* enemy = nullptr;
+    if (!who.rules.has_flag(ally_rule::forbid_engage)) {
+        for (const auto& offset : eight_horizontal_neighbors) {
+            auto* const other = g->critter_at(who.bub_pos() + offset);
+            if (other && !other->is_dead_state() && who.attitude_to(*other) == Attitude::A_HOSTILE
+                && who.sees(*other)) {
+                enemy = other;
+                break;
+            }
+        }
+    }
     const auto action = exp_squad_decide({
         .at_post = arrived,
         .blocked = order.blocked,
         .retry_due = order.blocked && action_time_scale::once_every_this_tick(order.retry),
-        .adjacent_hostile = adjacent,
+        .adjacent_hostile = enemy != nullptr,
     });
     const auto before = who.get_moves();
     switch (action) {
         case EXP_SQUAD_DEFEND:
-            if (adjacent) { who.melee_attack(*enemy, false); }
+            if (enemy) { who.melee_attack(*enemy, false); }
             break;
         case EXP_SQUAD_RETRY:
         case EXP_SQUAD_ADVANCE:

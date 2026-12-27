@@ -20,6 +20,7 @@
 #include "mcp/mcp_engine_server.h"
 #include "mcp/mcp_stdio.h"
 #include "messages.h"
+#include "monster.h"
 #include "npc.h"
 #include "npc/squad_deploy.h"
 #include "npctalk.h"
@@ -1060,6 +1061,32 @@ TEST_CASE("drafting in place disables autonomous movement until release", "[mcp]
     CHECK(member.get_moves() <= 0);
     REQUIRE(scene.send({{"action", "release"}, {"npc_ids", {id}}}).contains("result"));
     CHECK_FALSE(squad_deploy::current(member));
+}
+
+TEST_CASE("drafted followers defend their post without a pursuit target", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    auto& who = *scene.members.front();
+    REQUIRE(scene.send({{"action", "draft"}, {"npc_ids", scene.ids()}}).contains("result"));
+    const auto post = who.abs_pos();
+    const auto avatar = get_avatar().abs_pos();
+    auto& enemy = spawn_test_monster("mon_test_zombie", who.bub_pos() + tripoint_east);
+    const auto health = enemy.get_hp();
+    REQUIRE(who.sees(enemy));
+    REQUIRE(who.attitude_to(enemy) == Attitude::A_HOSTILE);
+    REQUIRE_FALSE(who.current_target());
+    who.rules.set_flag(ally_rule::forbid_engage);
+    who.set_moves(100);
+    REQUIRE(squad_deploy::take_turn(who));
+    CHECK(enemy.get_hp() == health);
+    who.rules.clear_flag(ally_rule::forbid_engage);
+    for (auto tick = 0; tick < 20 && enemy.get_hp() == health; ++tick) {
+        who.set_moves(100);
+        REQUIRE(squad_deploy::take_turn(who));
+        REQUIRE(who.get_moves() < 100);
+    }
+    CHECK(enemy.get_hp() < health);
+    CHECK(who.abs_pos() == post);
+    CHECK(get_avatar().abs_pos() == avatar);
 }
 
 /// One order sends both followers to squares of their own. They walk there and stay on ordinary
