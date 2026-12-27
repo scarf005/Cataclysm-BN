@@ -98,7 +98,7 @@
 #include "item/item_stack.h"
 #include "itype.h"
 #include "iuse.h"
-#include "iuse_actor.h"
+#include "catalua/item_uses_body.h"
 #include "json.h"
 #include "event/kill_tracker.h"
 #include "math/line.h"
@@ -8539,16 +8539,7 @@ bool game::npc_menu( npc &who, const bool &force )
         static const std::string heal_string( "heal" );
         const auto will_accept = []( const item & it ) {
             const auto use_fun = it.get_use( heal_string );
-            if( use_fun == nullptr ) {
-                return false;
-            }
-
-            const auto *actor = dynamic_cast<const heal_actor *>( use_fun->get_actor_ptr() );
-
-            return actor != nullptr &&
-                   actor->limb_power >= 0 &&
-                   actor->head_power >= 0 &&
-                   actor->torso_power >= 0;
+            return use_fun && cata::item_uses_body::describe( *use_fun ).safe;
         };
         item *loc = game_menus::inv::titled_filter_menu( will_accept, u, _( "Use which item?" ) );
 

@@ -1,13 +1,15 @@
 #include "catalua/item_uses_body.h"
 
 #include "calendar.h"
+#include "catalua/catalua_icallback_actor.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
 #include "character.h"
 #include "effect.h"
+#include "game/bodypart.h"
 #include "item.h"
-#include "iuse_actor.h"
+#include "iuse.h"
 #include "mutation.h"
 #include "scent_map.h"
 #include "type_id.h"
@@ -32,25 +34,16 @@ auto cross_threshold(Character& who, const sol::table& opts) -> void {
     test_crossing_threshold(who, *category, opts.get_or("tier", 1));
 }
 
-auto treat_wound(Character& who, const sol::table& opts) -> sol::optional<bodypart_str_id> {
+auto choose_part(Character& patient, const sol::table& opts) -> sol::optional<bodypart_str_id> {
     static constexpr auto known = std::to_array<std::string_view>(
-        {"item", "patient", "force", "limb_power", "head_power", "torso_power", "bleed", "bite",
-         "infect", "move_cost"});
-    cata::reject_unknown_options("Character:treat_wound", opts, known);
-    auto treatment = heal_actor{};
-    treatment.limb_power = opts.get_or("limb_power", 0.0f);
-    treatment.head_power = opts.get_or("head_power", 0.0f);
-    treatment.torso_power = opts.get_or("torso_power", 0.0f);
-    treatment.bleed = opts.get_or("bleed", 0.0f);
-    treatment.bite = opts.get_or("bite", 0.0f);
-    treatment.infect = opts.get_or("infect", 0.0f);
-    treatment.move_cost = opts.get_or("move_cost", 100);
-    // An absent key reads as a null pointer, never as a missing value.
-    auto* const given = opts.get_or<Character*>("patient", nullptr);
-    auto* const patient = given ? given : &who;
-    const auto part = treatment.use_healing_item(
-        *who.as_player(), *patient->as_player(), opts.get<item&>("item"),
-        opts.get_or("force", false));
+        {"title", "force", "precise", "limbs", "head", "torso", "bleed", "bite", "infect",
+         "bandage", "disinfect"});
+    cata::reject_unknown_options("Character:choose_treatment_part", opts, known);
+    const auto part = patient.body_window(
+        opts.get<std::string>("title"), opts.get<bool>("force"), opts.get<bool>("precise"),
+        opts.get<int>("limbs"), opts.get<int>("head"), opts.get<int>("torso"),
+        opts.get<float>("bleed"), opts.get<float>("bite"), opts.get<float>("infect"),
+        opts.get<float>("bandage"), opts.get<float>("disinfect"));
     return part ? sol::make_optional(part) : sol::nullopt;
 }
 
@@ -62,17 +55,27 @@ auto reg_character_methods(sol::state& lua) -> void {
         "that is not crossed yet comes first.");
     DOC_PARAMS("opts: { category: MutationCategoryTraitId, tier: integer? }");
     luna::set_fx(ut, "cross_threshold", &cross_threshold);
-    DOC("Lets the character choose a body part to treat, as with a bandage. An NPC takes the part "
-        "that needs it most. Returns the part, or nil if there is none or the player cancels.");
-    DOC("Options: `item` that treats, `patient`, the character itself if left out, and `force` to "
-        "allow a healthy part. `limb_power`, `head_power` and `torso_power` are the hit points "
-        "that it restores, `bleed`, `bite` and `infect` the chances from 0 to 1 to cure those.");
+    luna::set_fx(ut, "can_use_heal_item", &Character::can_use_heal_item);
+    DOC("Choose a body part with an estimate of the effects of treatment.");
     DOC_PARAMS(
-        "opts: { item: Item, patient: Character?, force: boolean?, limb_power: number?, "
-        "head_power: number?, torso_power: number?, bleed: number?, bite: number?, infect: number?, "
-        "move_cost: integer? }");
+        "opts: { title: string, force: boolean, precise: boolean, limbs: integer, head: integer, torso: integer, bleed: number, bite: number, infect: number, bandage: integer, disinfect: integer }");
     DOC_RETURNS("BodyPartTypeId?");
-    luna::set_fx(ut, "treat_wound", &treat_wound);
+    luna::set_fx(ut, "choose_treatment_part", &choose_part);
+    DOC("Marks all current damage of a body part as bandaged.");
+    luna::set_fx(ut, "bandage_part", [](Character& who, const bodypart_str_id& part) {
+        who.get_part(part).set_damage_bandaged(
+            who.get_part_hp_max(part) - who.get_part_hp_cur(part));
+    });
+    DOC("The quality of a dressing or disinfectant as shown in the item description.");
+    DOC_PARAMS("opts: { power: integer, base: boolean }");
+    luna::set_fx(ut, "healing_quality", [](const sol::table& opts) {
+        const auto power = opts.get<int>("power");
+        return opts.get<bool>("base")
+                 ? texitify_base_healing_power(power)
+                 : texitify_healing_power(power);
+    });
+    auto part = lua.get<sol::usertype<bodypart_str_id>>("BodyPartTypeId");
+    luna::set_fx(part, "is_essential", [](const bodypart_str_id& id) { return id->essential; });
     DOC("Whether the character has this many items of a type at hand. A type of tool stands for each "
         "tool of its kind, such as `apparatus`.");
     DOC_PARAMS("type: ItypeId", "count: integer");
@@ -129,6 +132,21 @@ auto reg_item_methods(sol::state& lua) -> void {
 }
 
 } // namespace
+
+auto cata::item_uses_body::describe(const use_function& use) -> treatment {
+    const auto* actor = dynamic_cast<const lua_iuse_actor*>(use.get_actor_ptr());
+    if (!actor) { return {}; }
+    const auto opts = actor->get_options();
+    return {
+        .safe = opts.get_or("limb_power", -1.0f) >= 0 && opts.get_or("head_power", -1.0f) >= 0
+             && opts.get_or("torso_power", -1.0f) >= 0,
+        .bandage = opts.get_or("bandages_power", 0.0f) > 0,
+        .disinfect = opts.get_or("disinfectant_power", 0.0f) > 0,
+        .bleed = opts.get_or("bleed", 0.0f) > 0,
+        .bite = opts.get_or("bite", 0.0f) > 0,
+        .infect = opts.get_or("infect", 0.0f) > 0,
+    };
+}
 
 auto cata::item_uses_body::reg_methods(sol::state& lua) -> void {
     reg_character_methods(lua);

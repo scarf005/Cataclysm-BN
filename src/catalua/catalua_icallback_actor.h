@@ -54,6 +54,10 @@ private:
 public:
     lua_iuse_actor(const std::string& type, lua_iuse_functions&& funcs);
     ~lua_iuse_actor() override;
+    /// Repair tools name their own action in JSON. Keep that id in menus and saved activities.
+    auto named(const std::string& id) const -> std::unique_ptr<lua_iuse_actor> {
+        return std::make_unique<lua_iuse_actor>(id, lua_iuse_functions(funcs));
+    }
     void load(const JsonObject& obj) override;
     auto use(player& who, item& itm, bool tick, const tripoint_bub_ms& pos) const -> int override;
     auto can_use(const Character&, const item&, bool, const tripoint_bub_ms&) const

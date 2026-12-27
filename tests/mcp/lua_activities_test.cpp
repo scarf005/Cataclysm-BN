@@ -7,15 +7,19 @@
 #include "catch/catch.hpp"
 #include "debug.h"
 #include "game.h"
+#include "game/bodypart.h"
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
+#include "itype.h"
+#include "iuse.h"
 #include "json.h"
 #include "magic/magic.h"
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
 #include "mcp/client_screen_support.h"
+#include "mcp/lua_use_support.h"
 #include "monster.h"
 #include "npc.h"
 #include "player_activity.h"
@@ -25,6 +29,7 @@
 #include "type_id.h"
 
 #include <algorithm>
+#include <climits>
 #include <format>
 #include <functional>
 #include <memory>
@@ -99,6 +104,16 @@ auto to_json(const auto& value) -> std::string {
     auto json = JsonOut(stream);
     json.write(value);
     return stream.str();
+}
+
+/// Replace the live activity with what a save would restore before finishing the work.
+auto reload_activity(avatar& you) -> void {
+    const auto id = you.activity->id();
+    auto stream = std::istringstream(to_json(*you.activity));
+    auto json = JsonIn(stream);
+    you.activity = std::make_unique<player_activity>();
+    you.activity->deserialize(json);
+    REQUIRE(you.has_activity(id));
 }
 
 } // namespace
@@ -356,6 +371,122 @@ TEST_CASE("repairing asks how often to repeat", "[activity][lua][repair]") {
         CHECK(you.activity->values.at(0) == 2);
         CHECK(you.activity->moves_left == 1500);
     }
+}
+
+/// A tool with a mod-defined action keeps its subtype and target through both prompts.
+/// A guaranteed success must spend one component and one charge only when work finishes.
+TEST_CASE("a repair tool patches a chosen item", "[iuse][lua][lua_treatment]") {
+    auto& you = start_state();
+    you.set_skill_level(skill_id("fabrication"), 5);
+    auto& tool = you.i_add(item::spawn("test_patch_tool"));
+    tool.ammo_set(itype_id("battery"), 10);
+    auto& target = you.i_add(item::spawn("test_patch_target"));
+    target.set_damage(2000);
+    const auto material = itype_id("test_sew_patch");
+    you.i_add(item::spawn(material));
+    you.i_add(item::spawn(material));
+    you.invalidate_crafting_inventory();
+    REQUIRE(target.type->repair.contains(tool.typeId()));
+    const auto* action = tool.get_use("test_patch");
+    REQUIRE(action);
+    CHECK(action->get_type() == "test_patch");
+    CHECK(action->get_name() == "Repair/Refit Test resin");
+    const auto index = you.get_item_position(&tool);
+    CHECK(lua_use_test::use({.who = you, .it = tool, .name = "test_patch"}) == 0);
+    REQUIRE(you.has_activity(activity_id("ACT_REPAIR_ITEM")));
+    CHECK(you.activity->str_values == std::vector<std::string>{"test_patch"});
+    CHECK(you.activity->index == index);
+    CHECK(you.activity->position == INT_MIN);
+    REQUIRE(you.activity->targets.size() == 1);
+    CHECK(&*you.activity->targets[0] == &tool);
+    const auto keys = with_keys("\n2", turn);
+    REQUIRE(keys >= 2);
+    reload_activity(you);
+    REQUIRE(you.has_activity(activity_id("ACT_REPAIR_ITEM")));
+    CHECK(you.activity->moves_left == 500);
+    REQUIRE(you.activity->targets.size() == 2);
+    CHECK(&*you.activity->targets[1] == &target);
+    CHECK(tool.ammo_remaining() == 10);
+    REQUIRE(you.amount_of(material) == 2);
+    for (auto i = 0; i < 20 && target.damage() == 2000; ++i) { turn(); }
+    CHECK(target.damage() == 1000);
+    CHECK(you.amount_of(material) == 1);
+    CHECK(tool.ammo_remaining() == 9);
+}
+
+/// A dressing defers treatment until the selected torso is ready, then returns the used
+/// materials with the original birthday, flags and charge count.
+TEST_CASE("first aid defers a dressing until completion", "[iuse][lua][lua_treatment]") {
+    auto& you = start_state();
+    you.set_skill_level(skill_id("firstaid"), 2);
+    auto& medicine = lua_use_test::give(you, "test_dressing");
+    medicine.set_age(3_hours);
+    const auto birthday = medicine.birthday();
+    const auto torso = bodypart_str_id("torso");
+    you.add_effect(efftype_id("bleed"), 5_minutes, torso);
+    you.add_effect(efftype_id("bite"), 5_minutes, torso);
+    you.set_part_hp_cur(torso, 10);
+    auto lines = std::vector<iteminfo>{};
+    medicine.get_use("heal")->dump_info(medicine, lines);
+    REQUIRE(lines.size() == 18);
+    CHECK(lines[7].sType == "HEAL_ACT");
+    CHECK(lines[7].dValue == 9);
+    CHECK_FALSE(lines[7].bNewLine);
+    CHECK(lines.back().dValue == 600);
+    const auto select = lua_use_test::pick(torso->name_as_heading.translated());
+    CHECK(
+        lua_use_test::use({.who = you, .it = medicine, .name = "heal", .answers = {select}}) == 0);
+    reload_activity(you);
+    REQUIRE(you.has_activity(activity_id("ACT_FIRSTAID")));
+    CHECK(you.activity->moves_total == 200);
+    CHECK(you.activity->str_values == std::vector<std::string>{"torso"});
+    REQUIRE(you.activity->targets.size() == 1);
+    CHECK(&*you.activity->targets[0] == &medicine);
+    CHECK(you.get_part_hp_cur(torso) == 10);
+    CHECK(medicine.charges == 2);
+    CHECK(you.get_moves() == 0);
+    process_activity(you);
+    CHECK(you.get_part_hp_cur(torso) == 19);
+    CHECK(medicine.charges == 1);
+    CHECK_FALSE(you.has_effect(efftype_id("bleed"), torso));
+    CHECK_FALSE(you.has_effect(efftype_id("bite"), torso));
+    CHECK(you.has_effect(efftype_id("took_prozac")));
+    CHECK(you.has_effect(efftype_id("bandaged"), torso));
+    CHECK(you.has_effect(efftype_id("disinfected"), torso));
+    CHECK(you.get_part(torso).get_damage_bandaged() == you.get_part_hp_max(torso) - 19);
+    CHECK(you.get_part(torso).get_damage_disinfected() == you.get_part_hp_max(torso) - 19);
+    const auto rags = you.items_with([](const item& it) {
+        return it.typeId() == itype_id("test_rag");
+    });
+    REQUIRE(rags.size() == 2);
+    for (const auto* rag : rags) {
+        CHECK(rag->birthday() == birthday);
+        CHECK(rag->has_flag(flag_id("test_lined")));
+        CHECK(rag->charges == 3);
+    }
+}
+
+/// NPCs find treatment from the same JSON and prioritize an essential part without a prompt.
+TEST_CASE("an NPC applies a dressing to an essential part", "[iuse][lua][lua_treatment]") {
+    start_state();
+    auto who = standard_npc("Medic");
+    auto& medicine = lua_use_test::give(who, "test_dressing");
+    const auto wanted = healing_options{.bandage = true, .infect = true};
+    const auto available = who.has_healing_options(wanted);
+    CHECK(available.bandage);
+    CHECK(available.infect);
+    REQUIRE(&who.get_healing_item(wanted) == &medicine);
+    const auto head = bodypart_str_id("head");
+    const auto arm = bodypart_str_id("arm_l");
+    who.mod_part_hp_cur(head, -10);
+    who.mod_part_hp_cur(arm, -15);
+    who.add_effect(efftype_id("infected"), 5_minutes, head);
+    CHECK(lua_use_test::use({.who = who, .it = medicine, .name = "heal"}) == 1);
+    CHECK(who.activity->is_null());
+    CHECK(who.has_effect(efftype_id("bandaged"), head));
+    CHECK_FALSE(who.has_effect(efftype_id("bandaged"), arm));
+    CHECK_FALSE(who.has_effect(efftype_id("infected"), head));
+    CHECK(who.get_effect_dur(efftype_id("recover")) == 5_minutes);
 }
 
 /// A person takes out a bionic. The work ends without the bionic after a sure success.

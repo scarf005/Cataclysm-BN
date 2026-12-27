@@ -393,8 +393,8 @@ class Item_factory
          */
         std::map<itype_id, std::set<itype_id>> tool_subtypes;
 
-        // tools that have at least one repair action
-        std::set<itype_id> repair_tools;
+        /// Index the materials once per tool when the uses are loaded.
+        std::map<material_id, std::set<itype_id>> repair_tools;
 
         // tools that can be used to repair complex firearms
         std::set<itype_id> gun_tools;

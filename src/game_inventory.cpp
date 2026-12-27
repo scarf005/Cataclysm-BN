@@ -30,7 +30,6 @@
 #include "iuse.h"
 #include "iuse_actor.h"
 #include "map/map.h"
-#include "item/material.h"
 #include "npc.h"
 #include "options.h"
 #include "output.h"
@@ -55,6 +54,7 @@
 #include "value_ptr.h"
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <cmath>
 #include <cstddef>
@@ -63,9 +63,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
-#include <set>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 static const activity_id ACT_EAT_MENU( "ACT_EAT_MENU" );
@@ -1540,122 +1538,34 @@ auto item_menu::verdict_of( avatar &you, const std::string &action,
     return std::nullopt;
 }
 
-class repair_inventory_preset: public inventory_selector_preset
+namespace
+{
+class repair_inventory_preset : public inventory_filter_preset
 {
     public:
-        repair_inventory_preset( const repair_item_actor *actor, const item *main_tool,
-                                 player &character ) :
-            actor( actor ), main_tool( main_tool ), character( character ) {
-            append_cell( [ this, actor, &character ]( const item * loc ) {
-                int comp_needed = actor->get_material_amt_needed( *loc, true );
-                auto valid_entries = actor->get_valid_materials( *loc );
-
-                const auto &crafting_inv = character.crafting_inventory();
-                auto listed_components = std::set<itype_id> {};
-                auto material_list = std::vector<std::string> {};
-                std::ranges::for_each( valid_entries, [ this, &listed_components, &material_list, &crafting_inv,
-                      comp_needed ]( const auto & entry ) {
-                    const auto &component_id = entry.obj().repaired_with();
-                    if( listed_components.contains( component_id ) ) {
-                        return;
+        explicit repair_inventory_preset( const game_menus::inv::repair_menu &menu ) :
+            inventory_filter_preset( menu.show ) {
+            const auto labels = std::array{ _( "MATERIALS AVAILABLE" ), _( "NEED" ), _( "SUCCESS" ), _( "DMG" ) };
+            for( auto i = size_t{ 0 }; i < labels.size(); ++i ) {
+                append_cell( [this, &menu, i]( const item * loc ) {
+                    auto [row, added] = rows.try_emplace( loc );
+                    if( added ) {
+                        row->second = menu.columns( *loc );
                     }
-                    listed_components.emplace( component_id );
-                    const auto num_comp = get_cached_component_count( crafting_inv, component_id );
-                    if( num_comp > 0 ) {
-                        material_list.emplace_back( colorize( string_format( _( "%s (%d)" ), item::nname( component_id ),
-                                                              num_comp ), num_comp < comp_needed ? c_red : c_unset ) );
-                    }
-                } );
-
-                auto ret = join( material_list, ", " );
-                if( ret.empty() ) {
-                    ret = _( "<color_red>NONE</color>" );
-                }
-                return ret;
-            }, _( "MATERIALS AVAILABLE" ) );
-
-            append_cell( [ actor ]( const item * loc ) {
-                const auto amt = actor->get_material_amt_needed( *loc, true );
-                return string_format( _( "%d" ), amt );
-            }, _( "NEED" ) );
-
-            append_cell( [ this ]( const item * loc ) {
-                const auto chance = get_cached_repair_chance( *loc );
-                return colorize( string_format( "%0.1f%%", 100.0f * chance.first ),
-                                 chance.first == 0 ? c_yellow : ( chance.second == 0 ? c_light_green : c_unset ) );
-            }, _( "SUCCESS" ) );
-
-            append_cell( [ this ]( const item * loc ) {
-                const auto chance = get_cached_repair_chance( *loc );
-                return colorize( string_format( "%0.1f%%", 100.0f * chance.second ),
-                                 chance.second > chance.first ? c_yellow : ( chance.second == 0 &&
-                                         chance.first > 0 ? c_light_green : c_unset ) );
-            }, _( "DMG" ) );
-        }
-
-        bool is_shown( const item *loc ) const override {
-            return loc->made_of_any( actor->materials ) && ( !loc->count_by_charges() ||
-                    loc->is_stackable() ) && ( loc->damage() > -1 ||
-                                               ( loc->has_flag( flag_VARSIZE ) && !loc->has_flag( flag_FIT ) ) ) && !loc->count_by_charges() &&
-                   !loc->is_firearm() && !loc->has_flag( flag_NO_REPAIR ) &&
-                   &*loc != main_tool;
+                    return row->second.at( i );
+                }, labels[i] );
+            }
         }
 
     private:
-        auto get_cached_component_count( const inventory &crafting_inv,
-                                         const itype_id &component_id ) const -> int {
-            auto [ iter, inserted ] = component_count_cache.try_emplace( component_id, 0 );
-            if( !inserted ) {
-                return iter->second;
-            }
-
-            if( item::count_by_charges( component_id ) ) {
-                if( crafting_inv.has_charges( component_id, 1 ) ) {
-                    iter->second = crafting_inv.charges_of( component_id );
-                }
-            } else if( crafting_inv.has_amount( component_id, 1, false, is_crafting_component ) ) {
-                iter->second = crafting_inv.amount_of( component_id, false );
-            }
-            return iter->second;
-        }
-
-        auto get_cached_repair_chance( const item &loc ) const -> std::pair<float, float> {
-            auto [ iter, inserted ] = chance_cache.try_emplace( &loc );
-            if( inserted ) {
-                const auto level = character.get_skill_level( actor->used_skill );
-                const auto action_type = actor->default_action( loc, level );
-                iter->second = actor->repair_chance( character, loc, action_type );
-            }
-            return iter->second;
-        }
-
-        const repair_item_actor *actor;
-        const item *main_tool;
-        player &character;
-        mutable std::unordered_map<const item *, std::pair<float, float>> chance_cache;
-        mutable std::unordered_map<itype_id, int> component_count_cache;
+        std::map<const item *, std::vector<std::string>> rows;
 };
+} // namespace
 
-static auto get_repair_hint( const player &character, const repair_item_actor *actor,
-                             const item *main_tool ) -> std::string
+auto game_menus::inv::repair( player &p, const repair_menu &menu ) -> item * // *NOPAD*
 {
-    auto hint = std::string{};
-    hint.append( string_format( _( "Tool: <color_cyan>%s</color>" ), main_tool->display_name() ) );
-    hint.append( " | " );
-    hint.append( string_format( _( "Skill used: <color_cyan>%s (%d)</color>" ),
-                                actor->used_skill.obj().name(),
-                                character.get_skill_level( actor->used_skill ) ) );
-    return hint;
-}
-
-item *game_menus::inv::repair( player &p, const repair_item_actor *actor,
-                               const item *main_tool )
-{
-    return inv_internal( p, repair_inventory_preset( actor, main_tool, p ),
-                         _( "Repair what?" ), 1,
-                         string_format( _( "You have no items that could be repaired with a %s." ),
-                                        main_tool->type_name( 1 ) ),
-                         get_repair_hint( p, actor, main_tool ) );
+    return inv_internal( p, repair_inventory_preset( menu ), _( "Repair what?" ), 1, menu.none,
+                         menu.hint );
 }
 
 drop_locations game_menus::inv::multidrop( player &p )

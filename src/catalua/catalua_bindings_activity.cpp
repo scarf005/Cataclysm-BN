@@ -4,6 +4,8 @@
 #include "bionics.h"
 #include "cached_options.h"
 #include "calendar.h"
+#include "catalua/catalua_icallback_actor.h"
+#include "catalua/catalua_impl.h"
 #include "catalua/lua_items.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings.h"
@@ -12,6 +14,7 @@
 #include "catalua_luna_doc.h"
 #include "character.h"
 #include "character_functions.h"
+#include "craft/recipe_dictionary.h"
 #include "enchantments/enchanter.h"
 #include "flag.h"
 #include "game/bodypart.h"
@@ -22,7 +25,6 @@
 #include "item/digital_media.h"
 #include "item/fault.h"
 #include "item/harvest.h"
-#include "item/material.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "locations.h"
@@ -31,20 +33,25 @@
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_iterator.h"
+#include "messages.h"
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
 #include "overmap/discovery.h"
 #include "overmap/omdata.h"
 #include "overmap/overmapbuffer.h"
+#include "player.h"
 #include "player_activity.h"
+#include "recipe.h"
 #include "reload/reload.h"
 #include "reload/reload_ui.h"
 #include "requirements.h"
 #include "rng.h"
 #include "skill.h"
 #include "text_snippets.h"
+#include "translations.h"
 #include "type_id.h"
+#include "units.h"
 #include "utils/success_chance.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vpart_position.h"
@@ -52,8 +59,8 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cmath>
 #include <iterator>
-#include <map>
 #include <optional>
 #include <queue>
 #include <ranges>
@@ -62,8 +69,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-LUNA_VAL(repair_item_actor, "RepairTool")
 
 namespace {
 
@@ -100,6 +105,10 @@ auto reg_activity(sol::state& lua) -> void {
     DOC("Leaves out the last target from now on.");
     luna::set_fx(ut, "drop_last_target", [](player_activity& act) -> void {
         if (!act.targets.empty()) { act.targets.pop_back(); }
+    });
+    DOC("Appends a text to str_values after starting or resuming the activity.");
+    luna::set_fx(ut, "add_str_value", [](player_activity& act, const std::string& text) {
+        act.str_values.push_back(text);
     });
     DOC("Adds items to work on. The activity takes the last one first.");
     // By value: only then does sol take a Lua table as well as a list from another binding.
@@ -266,23 +275,6 @@ auto reg_character_work(sol::state& lua) -> void {
             you->do_read(&book);
         }
     });
-    DOC("Uses a medicine with a `heal` action on a body part and uses up what that takes. Returns false if the item has no such action.");
-    DOC("Options: `item`, or what holds the medicine, and `part`, a BodyPartTypeId.");
-    luna::set_fx(ut, "treat_part", [](Character& who, const sol::table& opts) -> bool {
-        static constexpr auto known = std::to_array<std::string_view>({"item", "part"});
-        cata::reject_unknown_options("Character:treat_part", opts, known);
-        auto& holder = opts.get<item&>("item");
-        auto* const medicine = holder.get_usable_item("heal");
-        const auto* const use = medicine ? medicine->get_use("heal") : nullptr;
-        const auto* const heal =
-            use ? dynamic_cast<const heal_actor*>(use->get_actor_ptr()) : nullptr;
-        if (!heal) { return false; }
-        auto& healer = *who.as_player();
-        who.consume_charges(
-            holder,
-            heal->finish_using(healer, healer, *medicine, opts.get<bodypart_str_id>("part")));
-        return true;
-    });
     DOC("Ends the surgery that puts a bionic in, for better or worse.");
     DOC("Options: `bionic`, a BionicDataId, `difficulty`, `success`, the margin of the roll, which is below 0 for a failure, `skill`, and `installer`, a name.");
     luna::set_fx(ut, "finish_bionic_install", [](Character& who, const sol::table& opts) -> void {
@@ -367,59 +359,59 @@ auto get_mending(const item& target, const sol::table& opts, const sol::this_sta
         to_optional(method->also_mends));
 }
 
-auto to_text(const repair_item_actor::attempt_hint result) -> std::string {
-    switch (result) {
-        case repair_item_actor::AS_SUCCESS:
-            return "success";
-        case repair_item_actor::AS_RETRY:
-            return "retry";
-        case repair_item_actor::AS_FAILURE:
-            return "failure";
-        case repair_item_actor::AS_DESTROYED:
-            return "destroyed";
-        case repair_item_actor::AS_CANT_USE_TOOL:
-            return "cannot_use_tool";
-        case repair_item_actor::AS_CANT_YET:
-            return "too_hard";
-        case repair_item_actor::AS_CANT:
-            break;
+/// Recipe lookup stays next to the dictionary. One pass gets both difficulties.
+auto repair_difficulty(const Character& who, const itype_id& id) -> std::vector<int> {
+    if (id->repair_difficulty != -1) { return {id->repair_difficulty, id->repair_difficulty}; }
+    auto work = -1;
+    auto training = -1;
+    for (const auto& [key, r] : recipe_dict) {
+        if (id != r.result()) { continue; }
+        const auto extra = !who.knows_recipe(&r) + !who.has_recipe_requirements(r);
+        work = std::min(work == -1 ? 5 : work, r.difficulty + extra);
+        training = std::min(training == -1 ? 5 : training, r.difficulty);
     }
-    return "impossible";
+    return {work, training};
 }
 
-/// What a repair of an item would do, its chances and its materials.
-auto plan_repair(
-    const repair_item_actor& tool, const sol::table& opts, const sol::this_state lua_state)
-    -> sol::table {
-    static constexpr auto known = std::to_array<std::string_view>({"user", "item"});
-    cata::reject_unknown_options("RepairTool:plan", opts, known);
-    auto& who = opts.get<Character&>("user");
-    const auto& target = opts.get<item&>("item");
-    auto lua = sol::state_view(lua_state);
-    const auto& user = *static_cast<const player*>(&who);
-    auto action = tool.default_action(target, who.get_skill_level(tool.used_skill));
-    const auto teaches = action != repair_item_actor::RT_NOTHING;
-    const auto [success, damage] = tool.repair_chance(user, target, action);
-    if (success <= 0.0f) { action = repair_item_actor::RT_PRACTICE; }
-    const auto& nearby = who.crafting_inventory();
-    auto counts = std::map<itype_id, int>{};
-    for (const auto& material : tool.get_valid_materials(target)) {
-        const auto& part = material->repaired_with();
-        counts[part] =
-            item::count_by_charges(part)
-                ? (nearby.has_charges(part, 1) ? nearby.charges_of(part) : 0)
-                : (nearby.has_amount(part, 1, false, is_crafting_component)
-                       ? nearby.amount_of(part, false)
-                       : 0);
+/// A broken item must release its contents before its last reference goes away.
+auto discard_broken(Character& who, item& target) -> void {
+    target.contents.remove_top_items_with([](detached_ptr<item>&& mod) {
+        if (mod->is_gunmod() && !mod->is_irremovable()) { return detached_ptr<item>(); }
+        return std::move(mod);
+    });
+    target.contents.spill_contents(target.bub_pos());
+    who.add_msg_if_player(m_bad, _("You destroy it!"));
+    if (target.where() == item_location_type::character) {
+        who.i_rem_keep_contents(who.get_item_position(&target));
+    } else {
+        for (auto& content : target.contents.clear_items()) {
+            put_into_vehicle_or_drop(
+                who, item_drop_reason::deliberate, std::move(content), target.bub_pos());
+        }
+        target.detach();
     }
-    auto materials = lua.create_table();
-    for (const auto& [part, count] : counts) {
-        materials.add(lua.create_table_with("item", part, "nearby", count));
-    }
-    return lua.create_table_with(
-        "action", repair_item_actor::action_description(action), "teaches", teaches, "success",
-        success, "damage", damage, "needed", tool.get_material_amt_needed(target, true),
-        "materials", materials);
+}
+
+auto choose_repair(Character& who, const sol::table& opts) -> item* {
+    static constexpr auto known = std::to_array<std::string_view>(
+        {"show", "columns", "hint", "none"});
+    cata::reject_unknown_options("Character:choose_repair", opts, known);
+    return game_menus::inv::repair(
+        *who.as_player(),
+        {.show =
+             [show = opts.get<sol::protected_function>("show")](const item& it) {
+                 auto res = show(&it);
+                 check_func_result(res);
+                 return res.get<bool>();
+             },
+         .columns =
+             [columns = opts.get<sol::protected_function>("columns")](const item& it) {
+                 auto res = columns(&it);
+                 check_func_result(res);
+                 return res.get<std::vector<std::string>>();
+             },
+         .hint = opts.get<std::string>("hint"),
+         .none = opts.get<std::string>("none")});
 }
 
 auto reg_snippets(sol::state& lua) -> void {
@@ -434,49 +426,73 @@ auto reg_snippets(sol::state& lua) -> void {
 }
 
 auto reg_repair(sol::state& lua) -> void {
-    auto ut = luna::new_usertype<repair_item_actor>(lua, luna::no_bases, luna::no_constructor);
-    DOC("The skill that the repair needs and trains.");
-    luna::set(ut, "skill", sol::readonly(&repair_item_actor::used_skill));
-    DOC("Moves of one attempt.");
-    luna::set(ut, "moves", sol::readonly(&repair_item_actor::move_cost));
-    DOC("Whether the character can use this tool, which says why not.");
-    DOC_PARAMS("user", "tool");
-    luna::set_fx(
-        ut, "can_use",
-        [](const repair_item_actor& r, const Character& who, const item& tool) -> bool {
-            return r.can_use_tool(*static_cast<const player*>(&who), tool, true);
-        });
-    DOC("Whether this tool can repair an item.");
-    DOC("Options: `user`, `item`, and `say`, which tells why not.");
-    luna::set_fx(ut, "can_repair", [](const repair_item_actor& r, const sol::table& opts) -> bool {
-        static constexpr auto known = std::to_array<std::string_view>({"user", "item", "say"});
-        cata::reject_unknown_options("RepairTool:can_repair", opts, known);
-        return r.can_repair_target(
-            *opts.get<Character&>("user").as_player(), opts.get<item&>("item"),
-            opts.get_or("say", false));
+    auto it = known_usertype<item>(lua);
+    luna::set_fx(it, "reinforceable", &item::reinforceable);
+    DOC("Whether a stack that counts by charges takes damage as a single item.");
+    luna::set_fx(it, "takes_stack_damage", &item::is_stackable);
+    luna::set_fx(it, "sizing_matters", [](const item& target, const Character& who) {
+        return target.get_sizing(who) != item::sizing::ignore;
     });
-    DOC("Tries once to repair an item, and uses up the materials.");
-    DOC("Options: `user`, `tool` and `item`. Returns `success`, `retry`, `failure`, `destroyed`, `too_hard`, `cannot_use_tool` or `impossible`.");
-    luna::
-        set_fx(ut, "repair", [](const repair_item_actor& r, const sol::table& opts) -> std::string {
-            static constexpr auto known = std::to_array<std::string_view>({"user", "tool", "item"});
-            cata::reject_unknown_options("RepairTool:repair", opts, known);
-            return to_text(
-                r.repair(*opts.get<Character&>("user").as_player(), opts.get<item&>("tool"),
-                         opts.get<item&>("item")));
-        });
-    DOC("Lets the player choose something to repair. Nil if the player chooses nothing.");
-    DOC_PARAMS("user", "tool");
+    DOC("The amount of material for this volume. Round up to check, or roll to consume.");
+    DOC_PARAMS("opts: { scaling: number, check: boolean }");
+    luna::set_fx(it, "repair_amount", [](const item& target, const sol::table& opts) -> int {
+        const auto amount = target.volume() / 250_ml * opts.get<float>("scaling");
+        const auto needed = opts.get<bool>("check") ? std::ceil(amount) : roll_remainder(amount);
+        return std::max<int>(1, needed);
+    });
+    auto user = known_usertype<Character>(lua);
+    DOC("The difficulty of a repair and of practicing it, including repairs_like.");
+    DOC_RETURNS("integer[]");
+    luna::set_fx(user, "repair_difficulty", [](const Character& who, const item& target) {
+        auto result = repair_difficulty(who, target.typeId());
+        if (result[0] == -1 && !target.type->repairs_like.is_empty()) {
+            result = repair_difficulty(who, target.type->repairs_like);
+        }
+        return result[0] == -1 ? std::vector<int>{10, 10} : result;
+    });
+    DOC("The repair menu. The columns give the materials, amount, success and damage chances.");
+    DOC_PARAMS(
+        "opts: { show: (fun(it: Item): boolean), columns: (fun(it: Item): string[]), hint: string, none: string }");
     DOC_RETURNS("Item?");
-    luna::set_fx(
-        ut, "choose_item",
-        [](const repair_item_actor& r, Character& who, const item& tool) -> item* {
-            return game_menus::inv::repair(*who.as_player(), &r, &tool);
-        });
-    DOC("What a repair of an item would do. Keys: `action`, its translated name, `teaches`, whether it trains the skill, `success` and `damage`, chances from 0 to 1, `needed`, how much material, and `materials`, a list of `item` and how much of it is `nearby`.");
-    DOC("Options: `user` and `item`.");
-    DOC_RETURNS("RepairPlan");
-    luna::set_fx(ut, "plan", &plan_repair);
+    luna::set_fx(user, "choose_repair", &choose_repair);
+    DOC("Spills what a broken item holds and removes it. Do not use it again.");
+    luna::set_fx(user, "discard_broken", &discard_broken);
+    DOC("Runs the on_repair callback of an equipped item.");
+    luna::set_fx(user, "on_repair", [](Character& who, item& target) {
+        if (const auto* cb = target.type->iequippable_callbacks) {
+            cb->call_on_repair(*who.as_player(), target);
+        }
+    });
+    DOC("Consumes one of the listed alternatives from nearby crafting components.");
+    DOC_PARAMS("opts: { types: ItypeId[], count: integer }");
+    luna::set_fx(user, "consume_alternative", [](Character& who, const sol::table& opts) {
+        auto parts = std::vector<item_comp>{};
+        const auto count = opts.get<int>("count");
+        for (const auto& id : opts.get<std::vector<itype_id>>("types")) {
+            parts.emplace_back(id, count);
+        }
+        if (!parts.empty()) { who.consume_items(parts, 1, is_crafting_component); }
+    });
+    auto inv = known_usertype<inventory>(lua);
+    DOC("Whether the required number of crafting components is available, counting charges where applicable.");
+    DOC_PARAMS("opts: { type: ItypeId, count: integer }");
+    luna::set_fx(inv, "can_supply", [](const inventory& nearby, const sol::table& opts) {
+        const auto id = opts.get<itype_id>("type");
+        const auto count = opts.get<int>("count");
+        return item::count_by_charges(id)
+                 ? nearby.has_charges(id, count)
+                 : nearby.has_amount(id, count, false, is_crafting_component);
+    });
+    DOC("Count the components for the menu, or reproduce the shortage message with its limit.");
+    DOC_PARAMS("opts: { type: ItypeId, shortage: integer? }");
+    luna::set_fx(inv, "component_count", [](const inventory& nearby, const sol::table& opts) {
+        const auto id = opts.get<itype_id>("type");
+        const auto charges = item::count_by_charges(id);
+        if (const auto limit = opts.get<sol::optional<int>>("shortage")) {
+            return charges ? nearby.amount_of(id, false) : nearby.charges_of(id, *limit);
+        }
+        return charges ? nearby.charges_of(id) : nearby.amount_of(id, false);
+    });
 }
 
 auto reg_item_work(sol::state& lua) -> void {
@@ -505,16 +521,6 @@ auto reg_item_work(sol::state& lua) -> void {
         luna::set_fx(ut, "find_usable", [](item& it, const std::string& use) -> item* {
             return it.get_usable_item(use);
         });
-        DOC("What the item can do as a tool for repairs, by its use action such as `repair_item`. Nil if it cannot.");
-        DOC_PARAMS("use");
-        DOC_RETURNS("RepairTool?");
-        luna::set_fx(
-            ut, "get_repair_tool",
-            [](const item& it, const std::string& use) -> const repair_item_actor* {
-                const auto* const action = it.get_use(use);
-                return action ? dynamic_cast<const repair_item_actor*>(action->get_actor_ptr())
-                              : nullptr;
-            });
         DOC("How well the item can start a fire on a tile: below 1 if it needs the sun and there is little of it. Nil if it cannot start fires.");
         DOC_PARAMS("pos");
         DOC_RETURNS("number?");

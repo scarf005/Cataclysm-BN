@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 #include <optional>
 
 #include "coordinates.h"
@@ -16,7 +17,6 @@ struct tripoint;
 class avatar;
 class item;
 class player;
-class repair_item_actor;
 class Character;
 
 using item_filter = std::function<bool( const item & )>;
@@ -107,8 +107,14 @@ item *wear( player &p );
 item *take_off( avatar &you );
 /** Item cut up menu. */
 item *salvage( player &p );
-/** Repair menu. */
-item *repair( player &p, const repair_item_actor *actor, const item *main_tool );
+/// The tool supplies a filter and the four columns of the repair menu.
+struct repair_menu {
+    item_filter show;
+    std::function < auto( const item & ) -> std::vector<std::string >> columns;
+    std::string hint;
+    std::string none;
+};
+auto repair( player &p, const repair_menu &menu ) -> item *; // *NOPAD*
 /** Bionic install menu. */
 item *install_bionic( player &p, player &patient, bool surgeon = false );
 /** Bionic uninstall menu. */

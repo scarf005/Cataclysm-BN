@@ -6,6 +6,7 @@
 #include "auto_pickup.h"
 #include "avatar.h"
 #include "catalua/consume_callbacks.h"
+#include "catalua/item_uses_body.h"
 #include "game/bodypart.h"
 #include "cached_options.h"
 #include "calendar.h"
@@ -2118,20 +2119,20 @@ healing_options npc::has_healing_options( healing_options try_to_fix )
             return VisitResponse::NEXT;
         }
 
-        auto &actor = dynamic_cast<const heal_actor &>( *( use->get_actor_ptr() ) );
-        if( try_to_fix.bandage && !fix_p->bandage && actor.bandages_power > 0.0f ) {
+        const auto actor = cata::item_uses_body::describe( *use );
+        if( try_to_fix.bandage && !fix_p->bandage && actor.bandage ) {
             fix_p->bandage = true;
         }
-        if( try_to_fix.disinfect && !fix_p->disinfect && actor.disinfectant_power > 0.0f ) {
+        if( try_to_fix.disinfect && !fix_p->disinfect && actor.disinfect ) {
             fix_p->disinfect = true;
         }
-        if( try_to_fix.bleed && !fix_p->bleed && actor.bleed > 0 ) {
+        if( try_to_fix.bleed && !fix_p->bleed && actor.bleed ) {
             fix_p->bleed = true;
         }
-        if( try_to_fix.bite && !fix_p->bite && actor.bite > 0 ) {
+        if( try_to_fix.bite && !fix_p->bite && actor.bite ) {
             fix_p->bite = true;
         }
-        if( try_to_fix.infect && !fix_p->infect && actor.infect > 0 ) {
+        if( try_to_fix.infect && !fix_p->infect && actor.infect ) {
             fix_p->infect = true;
         }
         // if we've found items for everything we're looking for, we're done
@@ -2157,12 +2158,12 @@ item &npc::get_healing_item( healing_options try_to_fix, bool first_best )
             return VisitResponse::NEXT;
         }
 
-        auto &actor = dynamic_cast<const heal_actor &>( *( use->get_actor_ptr() ) );
-        if( ( try_to_fix.bandage && actor.bandages_power > 0.0f ) ||
-            ( try_to_fix.disinfect && actor.disinfectant_power > 0.0f ) ||
-            ( try_to_fix.bleed && actor.bleed > 0 ) ||
-            ( try_to_fix.bite && actor.bite > 0 ) ||
-            ( try_to_fix.infect && actor.infect > 0 ) ) {
+        const auto actor = cata::item_uses_body::describe( *use );
+        if( ( try_to_fix.bandage && actor.bandage ) ||
+            ( try_to_fix.disinfect && actor.disinfect ) ||
+            ( try_to_fix.bleed && actor.bleed ) ||
+            ( try_to_fix.bite && actor.bite ) ||
+            ( try_to_fix.infect && actor.infect ) ) {
             best = node;
             if( first_best ) {
                 return VisitResponse::ABORT;

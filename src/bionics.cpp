@@ -1882,7 +1882,6 @@ void Character::process_bionic( bionic &bio )
             }
             if( action_time_scale::once_every_this_tick( 2_minutes ) ) {
                 // Essential parts are considered 10 HP lower than non-essential parts for the purpose of determining priority.
-                // I'd use the essential_value, but it's tied up in the heal_actor class of iuse_actor.
                 const auto effective_hp = [this]( const bodypart_id & bp ) -> int {
                     return get_part_hp_cur( bp ) - bp->essential * 10;
                 };

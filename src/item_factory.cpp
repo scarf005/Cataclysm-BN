@@ -18,6 +18,7 @@
 
 #include "addiction.h"
 #include "catalua/catalua_icallback_actor.h"
+#include "catalua/lua_use_options.h"
 #include "item/ammo.h"
 #include "artifact.h"
 #include "utils/assign.h"
@@ -699,7 +700,12 @@ void Item_factory::register_cached_uses( const itype &obj )
     for( auto &e : obj.use_methods ) {
         // can this item function as a repair tool?
         if( repair_actions.contains( e.first ) ) {
-            repair_tools.insert( obj.id );
+            const auto materials = cata::use_option_texts( {
+                .type = obj, .action = e.first, .option = "materials"
+            } );
+            for( const auto &name : materials ) {
+                repair_tools[material_id( name )].insert( obj.id );
+            }
         }
 
         // can this item be used to repair complex firearms?
@@ -737,23 +743,9 @@ void Item_factory::finalize_post( itype &obj )
         return;
     }
 
-    // for each item iterate through potential repair tools
-    for( const auto &tool : repair_tools ) {
-
-        // check if item can be repaired with any of the actions?
-        for( const auto &act : repair_actions ) {
-            const use_function *func = m_templates[tool].get_use( act );
-            if( func == nullptr ) {
-                continue;
-            }
-
-            // tool has a possible repair action, check if the materials are compatible
-            const auto &opts = dynamic_cast<const repair_item_actor *>( func->get_actor_ptr() )->materials;
-            if( std::any_of( obj.materials.begin(), obj.materials.end(), [&opts]( const material_id & m ) {
-            return opts.contains( m );
-            } ) ) {
-                obj.repair.insert( tool );
-            }
+    for( const auto &mat : obj.materials ) {
+        if( const auto tools = repair_tools.find( mat ); tools != repair_tools.end() ) {
+            obj.repair.insert( tools->second.begin(), tools->second.end() );
         }
     }
 
@@ -1041,7 +1033,6 @@ void Item_factory::init()
     add_actor( std::make_unique<set_transformed_iuse>() );
     add_actor( std::make_unique<explosion_iuse>() );
     add_actor( std::make_unique<firestarter_actor>() );
-    add_actor( std::make_unique<heal_actor>() );
     add_actor( std::make_unique<holster_actor>() );
     add_actor( std::make_unique<iuse_transform>() );
     add_actor( std::make_unique<place_monster_iuse>() );
@@ -3549,9 +3540,14 @@ std::pair<std::string, use_function> Item_factory::usage_from_object( const Json
     if( type == "repair_item" ) {
         type = obj.get_string( "item_action_type" );
         if( !has_iuse( type ) ) {
-            add_actor( std::make_unique<repair_item_actor>( type ) );
-            repair_actions.insert( type );
+            const auto base = usage_from_string( "repair_item" );
+            const auto *actor = dynamic_cast<const lua_iuse_actor *>( base.get_actor_ptr() );
+            if( !actor ) {
+                obj.throw_error( "Missing repair_item use", "type" );
+            }
+            add_actor( actor->named( type ) );
         }
+        repair_actions.insert( type );
         internal_name = type;
     }
 
