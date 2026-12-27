@@ -424,17 +424,10 @@ public:
 
     using t_point_with_note = std::pair<point_abs_omt, std::string>;
     using t_notes_vector = std::vector<t_point_with_note>;
-    auto get_all_notes(int z) -> t_notes_vector {
-        return get_notes(z, nullptr); // NULL => don't filter notes
-    }
-    auto find_notes(int z, const std::string& pattern) -> t_notes_vector {
-        return get_notes(z, &pattern); // filter with pattern
-    }
+    auto get_all_notes(int z) -> t_notes_vector;
     using t_point_with_extra = std::pair<point_abs_omt, string_id<map_extra>>;
     using t_extras_vector = std::vector<t_point_with_extra>;
-    auto get_all_extras(int z) -> t_extras_vector {
-        return get_extras(z, nullptr); // NULL => don't filter extras
-    }
+    auto get_all_extras(int z) -> t_extras_vector;
     /**
      * Signal nearby hordes to move to given location.
      * @param center The origin of the signal, hordes (that recognize the signal) want to go
@@ -499,13 +492,6 @@ public:
     void despawn_monster(const monster& critter);
     /** Ends the ride of the stored monster that `rider` sat on at `at`. */
     auto part_stored_mount(const Character& rider, const tripoint_abs_ms& at) -> void;
-    /**
-     * Find radio station with given frequency, search an unspecified area around
-     * the current player location.
-     * If no matching tower has been found, it returns an object with the tower pointer set
-     * to null.
-     */
-    auto find_radio_station(int frequency) -> radio_tower_reference;
     /**
      * Find all radio stations that can be received around the current player location.
      * All entries in the returned vector are valid (have a valid tower pointer).
@@ -589,21 +575,6 @@ private:
 
     // Set of globally unique overmap specials that have already been placed
     std::unordered_set<overmap_special_id> placed_unique_specials;
-
-    /**
-     * Get a list of notes in the (loaded) overmaps.
-     * @param z only this specific z-level is search for notes.
-     * @param pattern only notes that contain this pattern are returned.
-     * If the pattern is NULL, every note matches.
-     */
-    auto get_notes(int z, const std::string* pattern) -> t_notes_vector;
-    /**
-     * Get a list of map extras in the (loaded) overmaps.
-     * @param z only this specific z-level is search for map extras.
-     * @param pattern only map extras that contain this pattern are returned.
-     * If the pattern is NULL, every map extra matches.
-     */
-    auto get_extras(int z, const std::string* pattern) -> t_extras_vector;
 
 public:
     /**

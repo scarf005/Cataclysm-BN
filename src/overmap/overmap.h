@@ -256,11 +256,6 @@ public:
      */
     auto save(const dimension_id& dim_id) const -> void;
 
-    /** Legacy overload — delegates to save(g_active_dimension_id).
-     *  Do NOT call from background threads; see g_active_dimension_id comment
-     *  in overmapbuffer_registry.h. */
-    void save() const;
-
     /**
      * @return The (local) overmap terrain coordinates of a randomly
      * chosen place on the overmap with the specific overmap terrain.

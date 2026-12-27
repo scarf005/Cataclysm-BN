@@ -46,7 +46,6 @@
 #include "utils/batch_turns.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
-#include "utils/string_utils.h"
 #include "vehicle/vehicle.h"
 #include "vehicle/vehicle_part.h"
 #include "worker_reads.h"
@@ -1434,18 +1433,6 @@ static auto create_radio_tower_reference(
     return radio_tower_reference{&t, pos, strength};
 }
 
-auto overmapbuffer::find_radio_station(const int frequency) -> radio_tower_reference {
-    // TODO: fix point types
-    const tripoint_abs_sm center(get_player_character().abs_sm_pos());
-    for (auto& om : get_overmaps_near(center, RADIO_MAX_STRENGTH)) {
-        for (auto& tower : om->radios) {
-            const auto rref = create_radio_tower_reference(*om, tower, center);
-            if (rref.signal_strength > 0 && tower.frequency == frequency) { return rref; }
-        }
-    }
-    return radio_tower_reference{nullptr, point_abs_sm(), 0};
-}
-
 auto overmapbuffer::find_all_radio_stations() -> std::vector<radio_tower_reference> {
     std::vector<radio_tower_reference> result;
     // TODO: fix point types
@@ -1704,22 +1691,20 @@ void overmapbuffer::despawn_monster(const monster& critter) {
     }
 }
 
-auto overmapbuffer::get_notes(int z, const std::string* pattern) -> overmapbuffer::t_notes_vector {
+auto overmapbuffer::get_all_notes(int z) -> t_notes_vector {
     t_notes_vector result;
     for (auto& it : overmaps) {
         const overmap& om = *it.second;
         const auto& all_om_notes = om.all_notes(z);
         for (const om_note& note : all_om_notes) {
-            if (pattern != nullptr && lcmatch(note.text, *pattern)) { continue; }
             result.emplace_back(project_combine(it.first, note.p), note.text);
         }
     }
     return result;
 }
 
-auto overmapbuffer::get_extras(int z, const std::string* pattern)
-    -> overmapbuffer::t_extras_vector {
-    overmapbuffer::t_extras_vector result;
+auto overmapbuffer::get_all_extras(int z) -> t_extras_vector {
+    t_extras_vector result;
     for (auto& it : overmaps) {
         const overmap& om = *it.second;
         for (int i = 0; i < OMAPX; i++) {
@@ -1727,12 +1712,7 @@ auto overmapbuffer::get_extras(int z, const std::string* pattern)
                 tripoint_om_omt p(i, j, z);
                 const string_id<map_extra>& extra = om.extra(p);
                 if (extra.is_null()) { continue; }
-                const std::string& extra_text = extra.c_str();
-                if (pattern != nullptr && lcmatch(extra_text, *pattern)) {
-                    // pattern not found in note text
-                    continue;
-                }
-                result.emplace_back(project_combine(om.pos(), p.xy()), om.extra(p));
+                result.emplace_back(project_combine(om.pos(), p.xy()), extra);
             }
         }
     }

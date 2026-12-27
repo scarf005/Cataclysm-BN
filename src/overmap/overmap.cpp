@@ -1856,13 +1856,6 @@ auto overmap::save(const dimension_id& dim_id) const -> void {
     });
 }
 
-void overmap::save() const {
-    // Legacy overload: delegates to the dim-aware version using the
-    // currently-active dimension.  Not safe for background threads; use
-    // save(dim_id) instead when calling from worker contexts.
-    save(g_active_dimension_id);
-}
-
 void overmap::add_mon_group(const mongroup& group) {
     const auto guard = std::lock_guard(*groups_mutex);
     // Monster groups: the old system had large groups (radius > 1),

@@ -204,7 +204,6 @@ struct note_display_info {
     char symbol = 'N';
     nc_color color = c_yellow;
     size_t text_offset = 0;
-    std::optional<std::string> sprite_id;
 };
 
 static auto get_note_display_info_full(const std::string& note) -> note_display_info {
@@ -234,11 +233,7 @@ static auto get_note_display_info_full(const std::string& note) -> note_display_
             }
             size_t sprite_end = note.find_first_of(" :;", sprite_start, 3);
             if (sprite_end == std::string::npos) { sprite_end = note.size(); }
-            std::string sprite_id = note.substr(sprite_start, sprite_end - sprite_start);
-            if (!sprite_id.empty()) {
-                result.sprite_id = sprite_id;
-                set_sprite = true;
-            }
+            set_sprite = sprite_end > sprite_start;
             if (sprite_end >= note.size()) {
                 result.text_offset = sprite_end;
                 return result;
@@ -270,10 +265,6 @@ static auto get_note_display_info_full(const std::string& note) -> note_display_
 auto get_note_display_info(const std::string& note) -> std::tuple<char, nc_color, size_t> {
     const note_display_info result = get_note_display_info_full(note);
     return std::make_tuple(result.symbol, result.color, result.text_offset);
-}
-
-auto get_note_sprite_id(const std::string& note) -> std::optional<std::string> {
-    return get_note_display_info_full(note).sprite_id;
 }
 
 static auto get_overmap_neighbors(const tripoint_abs_omt& current)

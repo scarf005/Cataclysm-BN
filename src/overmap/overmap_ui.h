@@ -3,8 +3,6 @@
 #include "coordinates.h"
 #include "type_id.h"
 
-#include <optional>
-
 namespace catacurses {
 class window;
 } // namespace catacurses
@@ -119,5 +117,4 @@ auto known_squares(const tripoint_abs_omt& min, const tripoint_abs_omt& max, boo
 
 auto get_weather_at_point(const point_abs_omt& pos) -> weather_type_id;
 auto get_note_display_info(const std::string& note) -> std::tuple<char, nc_color, size_t>;
-auto get_note_sprite_id(const std::string& note) -> std::optional<std::string>;
 } // namespace overmap_ui
