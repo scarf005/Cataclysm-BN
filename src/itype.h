@@ -1160,8 +1160,6 @@ struct itype {
 
         FlagsSetType item_tags;
 
-        std::string get_item_type_string() const;
-
         // Returns the name of the item type in the correct language and with respect to its grammatical number,
         // based on quantity (example: item type “anvil”, nname(4) would return “anvils” (as in “4 anvils”).
         std::string nname( unsigned int quantity ) const;

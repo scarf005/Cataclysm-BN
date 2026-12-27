@@ -6315,12 +6315,6 @@ bool item::has_property( const std::string &prop ) const
     return type->properties.contains( prop );
 }
 
-std::string item::get_property_string( const std::string &prop, const std::string &def ) const
-{
-    const auto it = type->properties.find( prop );
-    return it != type->properties.end() ? it->second : def;
-}
-
 int64_t item::get_property_int64_t( const std::string &prop, int64_t def ) const
 {
     const auto it = type->properties.find( prop );

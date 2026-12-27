@@ -551,7 +551,6 @@ public:
     auto is_towing() const -> bool;
     auto has_tow_attached() const -> bool;
     auto get_tow_part() const -> int;
-    auto is_external_part(const tripoint_bub_ms& part_pt) const -> bool;
     auto is_towed() const -> bool;
     void set_tow_directions();
     // owner functions

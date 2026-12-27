@@ -829,9 +829,6 @@ class Character : public Creature, public location_visitable<Character>
         /** Returns true if the player has the entered trait */
         bool has_trait( const trait_id &b ) const override;
 
-        /** Returns true if the player has one of the traits from set */
-        auto has_one_of_traits( const std::set<trait_id> &trait_set ) const -> bool;
-
         /** Returns true if the player has the entered starting trait */
         bool has_base_trait( const trait_id &b ) const;
         /** Returns true if player has a trait with a flag */

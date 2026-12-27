@@ -32,7 +32,6 @@ public:
     auto mon_passes(
         const Creature& mon, const int dist, const bool on_same_zlevel, const bool has_los) const
         -> bool;
-    auto get_mon_tile(const Creature& mon) const -> std::string;
     auto get_mon_desc(const Creature& mon) const -> std::string;
     auto use_normal_mon_tile() const -> bool;
     auto get_desc() const -> std::string;

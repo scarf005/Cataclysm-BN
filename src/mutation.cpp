@@ -45,8 +45,6 @@
 #include <numeric>
 #include <unordered_set>
 
-using TraitSet = std::set<trait_id>;
-
 static const activity_id ACT_TREE_COMMUNION( "ACT_TREE_COMMUNION" );
 
 static const efftype_id effect_accumulated_mutagen( "accumulated_mutagen" );
@@ -124,16 +122,6 @@ auto get_threshold_mutation_for_tier( const mutation_category_id &category_id,
 bool Character::has_trait( const trait_id &b ) const
 {
     return my_mutations.contains( b ) || enchantment_cache->get_mutations().contains( b );
-}
-
-bool Character::has_one_of_traits( const TraitSet &trait_set ) const
-{
-    for( const trait_id &trait : trait_set ) {
-        if( my_mutations.contains( trait ) || enchantment_cache->get_mutations().contains( trait ) ) {
-            return true;
-        }
-    }
-    return false;
 }
 
 bool Character::has_trait_flag( const trait_flag_str_id &b ) const

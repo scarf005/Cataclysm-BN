@@ -45,9 +45,6 @@ int handle_ground_graffiti( player &p, item *it, const std::string &prefix,
 // Helper for wood chopping
 int chop_moves( Character &ch, item &tool );
 
-// LEGACY
-int cauterize_hotplate( player *, item *, bool, const tripoint_bub_ms & );
-
 } // namespace iuse
 
 void remove_radio_mod( item &it, player &p );

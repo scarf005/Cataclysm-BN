@@ -463,8 +463,6 @@ class zone_manager
         std::vector<zone_data> get_zones( const zone_type_id &type, const tripoint_abs_ms &where,
                                           const faction_id &fac = your_fac ) const;
         const zone_data *get_zone_at( const tripoint_abs_ms &where ) const;
-        const zone_data *get_bottom_zone( const tripoint_abs_ms &where,
-                                          const faction_id &fac = your_fac ) const;
         std::optional<std::string> query_name( const std::string &default_name = "" ) const;
         std::optional<zone_type_id> query_type() const;
         void swap( zone_data &a, zone_data &b );

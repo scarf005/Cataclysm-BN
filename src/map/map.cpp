@@ -8081,20 +8081,6 @@ void map::spawn_monsters(bool ignore_sight) {
     for (const auto gp : bubble_submaps()) { spawn_monsters_submap(gp, ignore_sight); }
 }
 
-auto map::spawn_monsters_new_submaps(const point_rel_sm& shift_amount) -> void {
-    ZoneScoped;
-
-    // If the shift covers the full map in any dimension every submap is new -
-    // fall back to the full spawn to avoid an empty or degenerate strip.
-    if (std::abs(shift_amount.x()) >= my_MAPSIZE || std::abs(shift_amount.y()) >= my_MAPSIZE) {
-        spawn_monsters(false);
-        return;
-    }
-    for (const auto gp : bubble_submaps()) {
-        if (inbounds(gp + shift_amount)) { spawn_monsters_submap(gp, false); }
-    }
-}
-
 void map::clear_spawns() {
     get_mapbuffer().clear_spawns({
         .begin = abs_sub,
@@ -9384,11 +9370,6 @@ void map::set_pathfinding_cache_dirty(const tripoint_bub_ms& p) {
     });
 }
 
-auto map::check_seen_cache(const tripoint_bub_ms& p) const -> bool {
-    const level_cache& ch = get_cache(p.z());
-    return !ch.map_memory_seen_cache[static_cast<size_t>(p.x() + p.y() * ch.cache_x)];
-}
-
 auto map::check_and_set_seen_cache(const tripoint_bub_ms& p) const -> bool {
     level_cache& ch = get_cache(p.z());
     const size_t offset = static_cast<size_t>(p.x() + p.y() * ch.cache_x);
@@ -9620,19 +9601,6 @@ auto map::set_memory_seen_cache_dirty(const int zlev) -> void {
 
 auto map::is_memory_seen_cache_dirty_all(const int zlev) const -> bool {
     return get_cache(zlev).map_memory_seen_cache_dirty_all;
-}
-
-auto map::take_memory_seen_cache_dirty_points(const int zlev) -> std::vector<tripoint_bub_ms> {
-    level_cache& ch = get_cache(zlev);
-    auto dirty_points = std::move(ch.map_memory_seen_cache_dirty_points);
-    ch.map_memory_seen_cache_dirty_points.clear();
-    return dirty_points;
-}
-
-auto map::mark_memory_seen_cache_dirty_all_clean(const int zlev) -> void {
-    level_cache& ch = get_cache(zlev);
-    ch.map_memory_seen_cache_dirty_all = false;
-    ch.map_memory_seen_cache_dirty_points.clear();
 }
 
 void map::clip_to_bounds(point_bub_ms& p) const {

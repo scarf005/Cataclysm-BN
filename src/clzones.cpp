@@ -1329,34 +1329,6 @@ const zone_data *zone_manager::get_zone_at( const tripoint_abs_ms &where ) const
     return nullptr;
 }
 
-const zone_data *zone_manager::get_bottom_zone( const tripoint_abs_ms &where,
-        const faction_id &fac ) const
-{
-    for( auto it = zones.rbegin(); it != zones.rend(); ++it ) {
-        const auto &zone = *it;
-        if( zone.get_faction() != fac || !is_in_current_dimension( zone ) ) {
-            continue;
-        }
-
-        if( zone.has_inside( where ) ) {
-            return &zone;
-        }
-    }
-    auto vzones = get_map().get_vehicle_zones( g->get_levz() );
-    for( auto it = vzones.rbegin(); it != vzones.rend(); ++it ) {
-        const auto zone = *it;
-        if( zone->get_faction() != fac ) {
-            continue;
-        }
-
-        if( zone->has_inside( where ) ) {
-            return zone;
-        }
-    }
-
-    return nullptr;
-}
-
 // CAREFUL: This function has the ability to move the passed in zone reference depending on
 // which constructor of the key-value pair we use which depends on new_zone being an rvalue or lvalue and constness.
 // If you are passing new_zone from a non-const iterator, be prepared for a move! This

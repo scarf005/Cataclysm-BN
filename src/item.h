@@ -1701,11 +1701,6 @@ class item : public location_visitable<item>, public game_object<item>
          */
         /*@{*/
         bool has_property( const std::string &prop ) const;
-        /**
-          * Get typed property for item.
-          * Return same type as the passed default value, or string where no default provided
-          */
-        std::string get_property_string( const std::string &prop, const std::string &def = "" ) const;
         int64_t get_property_int64_t( const std::string &prop, int64_t def = 0 ) const;
         /*@}*/
 

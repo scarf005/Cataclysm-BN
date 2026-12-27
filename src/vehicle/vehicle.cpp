@@ -6461,15 +6461,6 @@ void vehicle::do_towing_move() {
     }
 }
 
-auto vehicle::is_external_part(const tripoint_bub_ms& part_pt) const -> bool {
-    for (const auto& elem : g->m.points_in_radius(part_pt, 1)) {
-        const optional_vpart_position vp = g->m.veh_at(elem);
-        if (!vp) { return true; }
-        if (vp && &vp->vehicle() != this) { return true; }
-    }
-    return false;
-}
-
 auto vehicle::is_towing() const -> bool {
     bool ret = false;
     if (!tow_data.get_towed()) {

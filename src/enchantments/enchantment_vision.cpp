@@ -177,16 +177,6 @@ auto enchantment_vision::get_mon_desc(const Creature& mon) const -> std::string 
     }
 }
 
-auto enchantment_vision::get_mon_tile(const Creature& mon) const -> std::string {
-    if (look_descriptions.contains(mon.get_size())) {
-        return look_descriptions.at(mon.get_size()).tile_id;
-    } else {
-        debugmsg("Invalid monster tile for size %s, normal %s", io::enum_to_string(mon.get_size()),
-                 std::to_string(show_normal));
-        return "infrared_creature";
-    }
-}
-
 auto enchantment_vision::use_normal_mon_tile() const -> bool { return show_normal; }
 
 auto enchantment_vision::get_desc() const -> std::string { return desc.translated(); }

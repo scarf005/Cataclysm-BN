@@ -60,28 +60,6 @@ int itype::damage_max() const
     return count_by_charges() && !is_stackable() ? 0 : damage_max_;
 }
 
-std::string itype::get_item_type_string() const
-{
-    if( tool ) {
-        return "TOOL";
-    } else if( comestible ) {
-        return "FOOD";
-    } else if( container ) {
-        return "CONTAINER";
-    } else if( armor ) {
-        return "ARMOR";
-    } else if( book ) {
-        return "BOOK";
-    } else if( gun ) {
-        return "GUN";
-    } else if( bionic ) {
-        return "BIONIC";
-    } else if( ammo ) {
-        return "AMMO";
-    }
-    return "misc";
-}
-
 std::string itype::nname( unsigned int quantity ) const
 {
     // Always use singular form for liquids.

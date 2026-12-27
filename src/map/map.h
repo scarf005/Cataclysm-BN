@@ -816,8 +816,6 @@ public:
     void set_memory_seen_cache_dirty(const tripoint_bub_ms& p);
     auto set_memory_seen_cache_dirty(int zlev) -> void;
     auto is_memory_seen_cache_dirty_all(int zlev) const -> bool;
-    auto take_memory_seen_cache_dirty_points(int zlev) -> std::vector<tripoint_bub_ms>;
-    auto mark_memory_seen_cache_dirty_all_clean(int zlev) -> void;
 
     void invalidate_map_cache(const int zlev);
 
@@ -830,7 +828,6 @@ public:
     /// Mark visibility_cache_dirty for every loaded z-level.
     void invalidate_visibility_caches();
 
-    auto check_seen_cache(const tripoint_bub_ms& p) const -> bool;
     auto check_and_set_seen_cache(const tripoint_bub_ms& p) const -> bool;
 
     /**
@@ -1992,14 +1989,6 @@ public:
      * If false, monsters are not spawned in view of player character.
      */
     void spawn_monsters(bool ignore_sight);
-    /**
-     * Like spawn_monsters(), but only processes the strip of submaps that
-     * newly entered the reality bubble due to a map shift.  Avoids
-     * re-processing already-loaded submaps and spuriously placing stale
-     * monster_map entries that correspond to already-active monsters.
-     * @param shift_amount The shift that just occurred, in submap units.
-     */
-    void spawn_monsters_new_submaps(const point_rel_sm& shift_amount);
 
 private:
     // Helper #1 - spawns monsters on one submap

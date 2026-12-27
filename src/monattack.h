@@ -8,7 +8,6 @@ namespace mattack
 auto pull_metal_weapon_success_chance( int base_success, int distance ) -> int;
 bool pull_metal_weapon( monster *z );
 void smash_specific( monster *z, Creature *target );
-bool vortex( monster *z );
 /// handles zombie getting thrown when u.is_throw_immune()
 bool thrown_by_judo( monster *z );
 

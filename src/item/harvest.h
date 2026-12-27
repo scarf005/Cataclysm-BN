@@ -47,8 +47,6 @@ public:
 
     auto empty() const -> bool { return entries().empty(); }
 
-    auto has_entry_type(const std::string& type) const -> bool;
-
     /**
      * Returns a set of cached, translated names of the items this harvest entry could produce.
      * Filled in at finalization and not valid before that stage.

@@ -3025,20 +3025,6 @@ std::vector<tripoint_bub_ms> sounds::get_footstep_markers()
     return footsteps;
 }
 
-std::pair< std::vector<tripoint_bub_ms>, std::vector<tripoint_bub_ms>> sounds::get_monster_sounds()
-{
-    std::vector<tripoint_bub_ms> allsounds;
-    std::vector<tripoint_bub_ms> monster_sounds;
-    map &map = get_map();
-    for( auto &soundcache : map.m_sound_cache.sound_instances ) {
-        allsounds.emplace_back( soundcache.sound.origin );
-        if( soundcache.from_monster ) {
-            monster_sounds.emplace_back( soundcache.sound.origin );
-        }
-    }
-    return { allsounds, monster_sounds };
-}
-
 std::string sounds::sound_at( const tripoint_bub_ms &location )
 {
     auto this_sound = sound_markers.find( location );

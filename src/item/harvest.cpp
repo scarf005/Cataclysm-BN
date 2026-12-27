@@ -42,13 +42,6 @@ auto harvest_list::message() const -> std::string { return SNIPPET.expand(messag
 
 auto harvest_list::is_null() const -> bool { return id_ == harvest_id::NULL_ID(); }
 
-auto harvest_list::has_entry_type(const std::string& type) const -> bool {
-    for (const harvest_entry& entry : entries()) {
-        if (entry.type == type) { return true; }
-    }
-    return false;
-}
-
 auto harvest_entry::load(const JsonObject& jo, const std::string& src) -> harvest_entry {
     const bool strict = is_strict_enabled(src);
 

@@ -80,8 +80,6 @@ auto direction_index_to_sound_source( const tripoint_bub_ms &source,
 
 // Return list of points that have sound events the player can hear.
 std::vector<tripoint_bub_ms> get_footstep_markers();
-// Return a vector of all sound events not from monsters, and all sound events from monsters.
-std::pair< std::vector<tripoint_bub_ms>, std::vector<tripoint_bub_ms>> get_monster_sounds();
 // retrieve the sound event(s?) at a location.
 std::string sound_at( const tripoint_bub_ms &location );
 /** Tells us if sound has been enabled in options */
