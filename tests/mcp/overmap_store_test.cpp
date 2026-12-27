@@ -1,11 +1,14 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "coordinates.h"
+#include "debug.h"
 #include "engine_client/calculation.h"
 #include "fresh_world.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "map/map.h"
 #include "mongroup.h"
+#include "monster.h"
 #include "npc.h"
 #include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
@@ -169,5 +172,63 @@ TEST_CASE("the overmap store receives migrations across rows", "[overmap][overma
         CHECK(om.ter(tile) == oter_id("field"));
         CHECK(terrain(pos, tile) == "field");
     }
+    save(om);
+}
+
+/// An unknown terrain ID from a removed mod becomes omt_obsolete in memory and must reach the
+/// store so the overmap can still be saved.
+TEST_CASE("unknown terrain IDs stay saveable with the overmap store",
+          "[overmap][overmap_store][save]") {
+    const auto fixture = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto pos = point_abs_om(5, -3);
+    const auto area = OMAPX * OMAPY;
+    auto layers = nlohmann::json::array();
+    for (auto z = 0; z < OVERMAP_LAYERS; ++z) {
+        layers.push_back(nlohmann::json::array({{"forest", area}}));
+    }
+    layers.at(OVERMAP_DEPTH) =
+        nlohmann::json::array({{"removed_mod_tile", 2}, {"forest", area - 2}});
+    const auto data = nlohmann::json{
+        {"layers", layers},
+        {"monster_map", nlohmann::json::array()},
+        {"monster_groups", nlohmann::json::array()}};
+    REQUIRE(g->get_active_world()->write_overmap("", pos, [&](std::ostream& out) {
+        out << "# version 30\n" << data;
+    }));
+    const overmap* om = nullptr;
+    const auto warning = capture_debugmsg_during([&] {
+        om = &get_primary_overmapbuffer().get(pos);
+    });
+    CHECK(warning.find("removed_mod_tile") != std::string::npos);
+    REQUIRE(om != nullptr);
+    REQUIRE_FALSE(om->failed_to_load());
+    CHECK(terrain(pos, tripoint_om_omt(0, 0, 0)) == "omt_obsolete");
+    CHECK(terrain(pos, tripoint_om_omt(1, 0, 0)) == "omt_obsolete");
+    save(*om);
+}
+
+/// Groups carrying individual monsters serialize relative to the current map origin, so shifting
+/// the map without touching the group must still save cleanly.
+TEST_CASE("embedded monster groups save after the map shifts", "[overmap][overmap_store][save]") {
+    const auto fixture = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto pos = point_abs_om(6, -3);
+    const auto at = project_combine(pos, tripoint_om_sm(10, 10, 0));
+    auto& buffer = get_primary_overmapbuffer();
+    auto& seeded = buffer.get(pos);
+    REQUIRE_FALSE(seeded.failed_to_load());
+    seeded.clear_mon_groups();
+    auto group = mongroup(mongroup_id("GROUP_ZOMBIE"), at, 1, 1);
+    group.horde = true;
+    auto z = monster(mtype_id("mon_zombie"), tripoint_bub_ms::zero());
+    z.wander_to(tripoint_bub_ms(5, 5, 0), 10);
+    group.monsters.push_back(z);
+    REQUIRE(buffer.create_horde(group) != nullptr);
+    save(seeded);
+
+    reopen();
+    const auto& om = buffer.get(pos);
+    REQUIRE_FALSE(om.failed_to_load());
+    save(om);
+    get_map().shift(point_rel_sm(1, 0));
     save(om);
 }

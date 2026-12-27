@@ -9,10 +9,12 @@
 #include "overmapbuffer_registry.h"
 #include "world.h"
 
+#include <algorithm>
 #include <exception>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <sstream>
 #include <utility>
 
@@ -123,7 +125,11 @@ auto overmap::prepare_store() const -> bool {
 auto overmap::flush_store() const -> bool {
     if (!prepare_store()) { return false; }
     const auto guard = std::lock_guard(*groups_mutex);
-    if (!groups_dirty) { return true; }
+    // Groups with individual monsters serialize relative to the current map origin and fill
+    // missing cooldowns on load, so sync them whenever present.
+    const auto has_monsters = std::ranges::any_of(
+        zg, [](const auto& entry) { return !entry.second.monsters.empty(); });
+    if (!groups_dirty && !has_monsters) { return true; }
     auto params = overmap_store::key(*this);
     auto& world = *g->get_active_world();
     if (zg.empty()) {

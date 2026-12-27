@@ -1322,6 +1322,9 @@ void overmap::migrate_oter_ids(const std::unordered_map<tripoint_om_omt, std::st
         } else {
             debugmsg("oter_id migration defined from '%s' to invalid ter_id '%s'", old_id,
                      new_id.str());
+            if (inbounds(pos) && store_eligible) {
+                pending_tiles.emplace_back(pos, oter_id("omt_obsolete"));
+            }
         }
     }
 }

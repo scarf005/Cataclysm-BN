@@ -591,6 +591,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                 std::string tmp_ter;
                 oter_id tmp_otid( 0 );
                 auto migrating = false;
+                auto replaced = false;
                 for( int j = 0; j < OMAPY; j++ ) {
                     for( int i = 0; i < OMAPX; i++ ) {
                         if( count == 0 ) {
@@ -599,6 +600,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                             jsin.read( count );
                             jsin.end_array();
                             migrating = is_oter_id_obsolete( tmp_ter );
+                            replaced = false;
                             if( migrating ) {
                                 tmp_otid = oter_omt_obsolete;
                             } else if( oter_str_id( tmp_ter ).is_valid() ) {
@@ -606,12 +608,15 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                             } else {
                                 debugmsg( "Loaded invalid oter_id '%s'", tmp_ter.c_str() );
                                 tmp_otid = oter_omt_obsolete;
+                                replaced = true;
                             }
                         }
                         count--;
                         // A run may span several rows.
                         if( migrating ) {
                             oter_id_migrations.emplace( tripoint_om_omt( i, j, z - OVERMAP_DEPTH ), tmp_ter );
+                        } else if( replaced && store_eligible ) {
+                            pending_tiles.emplace_back( tripoint_om_omt( i, j, z - OVERMAP_DEPTH ), tmp_otid );
                         }
                         layer[z].terrain[i][j] = tmp_otid;
                     }
