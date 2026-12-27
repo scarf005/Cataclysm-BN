@@ -408,7 +408,8 @@ auto serialize_hello(const hello_reply& reply) -> std::string {
     auto result = ordered{
         {"version", version},
         {"epoch", epoch},
-        {"capabilities", {{"squad", true}, {"map_explored", true}, {"map_path", true}}},
+        {"capabilities",
+         {{"squad", true}, {"squad_deploy", true}, {"map_explored", true}, {"map_path", true}}},
         {"engine",
          {{"build", engine.build},
           {"mods", engine.mods},

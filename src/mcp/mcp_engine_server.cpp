@@ -12,6 +12,7 @@
 #include "engine_client/world_profile.h"
 #include "game.h"
 #include "game/map_constants.h"
+#include "game/save_progress.h"
 #include "game_client/client_input.h"
 #include "game_client/client_memory.h"
 #include "game_client/loading_ui_client.h"
@@ -19,11 +20,13 @@
 #include "input.h"
 #include "map/map.h"
 #include "npc.h"
+#include "npc/squad_deploy.h"
 #include "npctalk.h"
 #include "overmap/exploration.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmap_ui.h"
 #include "replay/replay.h"
+#include "translations.h"
 
 #include <algorithm>
 #include <chrono>
@@ -157,6 +160,37 @@ auto squad_integer(const squad_json& value, const squad_integer_range range = {}
     return static_cast<int>(number);
 }
 
+/// The part of a member's status that a deployment decides.
+struct deployment_view {
+    squad_json deployment;
+    squad_json task;
+    squad_json reason;
+};
+
+auto view_of(const squad_deploy::deployment& order) -> deployment_view {
+    using squad_deploy::progress;
+    const auto at = engine_client::squad_position(order.target);
+    const auto target = squad_json{{"x", at.x}, {"y", at.y}, {"z", at.z}, {"dim", at.dim}};
+    const auto holding = order.state == progress::holding;
+    const auto blocked = order.state == progress::blocked;
+    return {
+        .deployment =
+            {{"target", target},
+             {"state",
+              holding   ? "holding"
+              : blocked ? "blocked"
+                        : "moving"},
+             {"detail", order.detail}},
+        .task = {{"kind", "deploy"}, {"target", target}},
+        .reason =
+            blocked
+                ? squad_json{{"kind", "order_blocked"}, {"label", "Deploy"}, {"detail", order.detail}}
+                : squad_json{{"kind", "order"},
+                             {"label", holding ? "Hold" : "Deploy"},
+                             {"queued", 1}},
+    };
+}
+
 auto squad_status(const bool ready) -> std::string {
     auto members = squad_json::array();
     if (ready && g) {
@@ -180,6 +214,14 @@ auto squad_status(const bool ready) -> std::string {
                      {"work", guarding ? "guard" : "follow"},
                      {"priority", 2}};
             }
+            auto task = squad_json(nullptr);
+            auto deployment = std::optional<squad_json>{};
+            if (const auto order = squad_deploy::current(*member)) {
+                auto view = view_of(*order);
+                deployment.emplace(std::move(view.deployment));
+                task = std::move(view.task);
+                reason = std::move(view.reason);
+            }
             members.push_back({
                 {"npc_id", id},
                 {"actor", member->name},
@@ -193,9 +235,10 @@ auto squad_status(const bool ready) -> std::string {
                      {"combat", std::min(4, static_cast<int>(member->rules.engagement))},
                      {"rest", member->rules.has_flag(ally_rule::allow_sleep) ? 2 : 0},
                  }},
-                {"current_task", nullptr},
+                {"current_task", std::move(task)},
                 {"reason", std::move(reason)},
             });
+            if (deployment) { members.back()["deployment"] = std::move(*deployment); }
         }
     }
     return engine_client::to_wire(squad_json{{"members", std::move(members)}});
@@ -249,6 +292,12 @@ auto squad_order(const std::string_view params) -> bool {
         const auto at = tripoint_abs_ms(*x, *y, *z);
         if (!g->m.inbounds(at)) { return false; }
         destination = {.kind = kind, .at = at};
+    }
+
+    // Two orders cannot both decide where the member stands. The player releases them first.
+    if (squad_deploy::current(member)
+        && (destination || (priorities.contains("guard") && priorities["guard"].get<int>() > 0))) {
+        return false;
     }
 
     // Refuse an unreachable post before changing priorities or losing the previous order.
@@ -321,6 +370,85 @@ auto squad_order(const std::string_view params) -> bool {
         member.path = std::move(route);
     }
     return true;
+}
+
+/// The parameters of `exp.squad.deploy`.
+enum class squad_action { draft, deploy, release };
+
+struct deploy_request {
+    squad_action action;
+    std::string epoch;
+    std::string revision;
+    std::vector<int> npc_ids = {};
+    /// Where to go. A release has none.
+    std::optional<tripoint_abs_ms> target = {};
+    std::string dimension = {};
+};
+
+auto decode_deploy_request(const std::string_view params) -> std::optional<deploy_request> {
+    const auto args = nlohmann::json::parse(params, nullptr, false);
+    if (!only_members(args, {"epoch", "revision", "npc_ids", "action", "target"})) {
+        return std::nullopt;
+    }
+    for (const auto* name : {"epoch", "revision", "action"}) {
+        if (!args.contains(name) || !args.at(name).is_string()) { return std::nullopt; }
+    }
+    const auto deploys = args.at("action") == "deploy";
+    const auto drafts = args.at("action") == "draft";
+    if ((!deploys && !drafts && args.at("action") != "release")
+        || args.contains("target") != deploys || !args.contains("npc_ids")
+        || !args.at("npc_ids").is_array() || args.at("npc_ids").empty()) {
+        return std::nullopt;
+    }
+    constexpr auto any = std::numeric_limits<int>{};
+    auto result = deploy_request{
+        .action = deploys ? squad_action::deploy
+                : drafts  ? squad_action::draft
+                          : squad_action::release,
+        .epoch = args.at("epoch").get<std::string>(),
+        .revision = args.at("revision").get<std::string>()};
+    for (const auto& id : args.at("npc_ids")) {
+        const auto number = squad_integer(id, {.min = 1, .max = any.max()});
+        if (!number) { return std::nullopt; }
+        result.npc_ids.push_back(*number);
+    }
+    std::ranges::sort(result.npc_ids);
+    if (std::ranges::adjacent_find(result.npc_ids) != result.npc_ids.end()) { return std::nullopt; }
+    if (deploys) {
+        const auto& at = args.at("target");
+        const auto across = int_range{.low = -(1 << 24), .high = 1 << 24};
+        if (!only_members(at, {"x", "y", "z", "dim"}) || !at.contains("dim")
+            || !at.at("dim").is_string() || !integer_in(at, "x", across)
+            || !integer_in(at, "y", across)
+            || !integer_in(at, "z", {.low = -OVERMAP_DEPTH, .high = OVERMAP_HEIGHT})) {
+            return std::nullopt;
+        }
+        result.target =
+            tripoint_abs_ms(at.at("x").get<int>(), at.at("y").get<int>(), at.at("z").get<int>());
+        result.dimension = at.at("dim").get<std::string>();
+    }
+    return result;
+}
+
+/// Deploys or releases all members of the request, or changes nothing and says why.
+auto squad_deployment(const deploy_request& request) -> std::expected<void, std::string> {
+    const auto followers = engine_client::squad_followers();
+    auto members = std::vector<npc*>{};
+    for (const auto id : request.npc_ids) {
+        const auto found = std::ranges::find_if(followers, [&](const auto* member) {
+            return member->getID().get_value() == id;
+        });
+        if (found == followers.end()) {
+            return std::unexpected(std::string{_("Someone in the squad is not here.")});
+        }
+        members.push_back(*found);
+    }
+    if (request.action == squad_action::draft) { return squad_deploy::draft(members); }
+    if (request.action == squad_action::release) { return squad_deploy::release(members); }
+    if (request.dimension != g->m.get_bound_dimension().str()) {
+        return std::unexpected(std::string{_("Nobody can stand there.")});
+    }
+    return squad_deploy::deploy(members, *request.target);
 }
 
 } // namespace
@@ -621,13 +749,14 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
     const auto status = request.method == "exp.squad.status";
     const auto order = request.method == "exp.squad.order";
     const auto step = request.method == "exp.squad.step";
+    const auto deploy = request.method == "exp.squad.deploy";
     const auto note = request.method == "exp.overmap.note";
     const auto explored = request.method == "exp.overmap.explored";
     const auto travel_path = request.method == "exp.overmap.path";
     const auto autosave = request.method == "exp.options.autosave";
     const auto profile = request.method == "exp.options.profile";
-    if (!request.method.starts_with("bn.") && !status && !order && !step && !note && !explored
-        && !travel_path && !autosave && !profile) {
+    if (!request.method.starts_with("bn.") && !status && !order && !step && !deploy && !note
+        && !explored && !travel_path && !autosave && !profile) {
         return server::call_method(request);
     }
     const auto fail = [&](const error reason) {
@@ -787,17 +916,43 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
         }
         return rpc::make_result(request, result.dump());
     }
-    if (status || order || step) {
+    if (status || order || step || deploy) {
         const auto state = session_.boundary();
         const auto ready = state && state->ready.game_ready && g;
-        if (!order && !decode_empty_request(params)) { return invalid(); }
+        if (!order && !deploy && !decode_empty_request(params)) { return invalid(); }
         if (status) { return rpc::make_result(request, squad_status(ready)); }
         if (order) {
             if (!ready) { return fail(error::not_ready); }
             if (!squad_order(params)) { return invalid(); }
+        } else if (deploy) {
+            const auto decoded = decode_deploy_request(params);
+            if (!decoded) { return invalid(); }
+            if (decoded->epoch != session_.epoch()) { return fail(error::stale_epoch); }
+            const auto at = session_.at();
+            if (!ready || polling_ || !at || pending_response_ || walk_ || host_.has_input()
+                || session_.has_received() || !state->ready.accepts_interaction_commands
+                || state->ready.phase == "loading"
+                || state->id != live_boundary_of(session_.epoch()) || !state->stack
+                || state->stack->size() != 1 || state->stack->back().kind != "map") {
+                return fail(error::not_ready);
+            }
+            if (decoded->revision != std::to_string(at->revision)) {
+                return fail(error::stale_revision);
+            }
+            if (const auto done = squad_deployment(*decoded); !done) {
+                return refused(done.error());
+            }
+            save_progress::mark_changed();
         } else {
             if (!ready || polling_) { return rpc::make_result(request, squad_status(ready)); }
-            for (auto* member : squad_followers()) {
+            const auto followers = squad_followers();
+            // A manual step by another member could push a drafted member out of position.
+            if (std::ranges::any_of(followers, [](const npc* member) {
+                    return squad_deploy::current(*member).has_value();
+                })) {
+                return rpc::make_result(request, squad_status(ready));
+            }
+            for (auto* member : followers) {
                 if (member->fetching_item) {
                     member->pick_up_item();
                 } else if (!member->path.empty()) {

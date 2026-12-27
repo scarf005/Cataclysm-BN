@@ -48,6 +48,7 @@
 #include "morale_types.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npc/squad_deploy.h"
 #include "options.h"
 #include "output.h"
 #include "overmap/overmap.h"
@@ -149,6 +150,7 @@ void avatar::control_npc( npc &np )
     // Avatar's activity would transfer to NPC and reference invalid items/state
     cancel_activity();
     np.cancel_activity();
+    squad_deploy::forget( np );
     // Release the grab. grab_type and grab_point stay in the avatar object when the body changes.
     grab( OBJECT_NONE );
     if( !shadow_npc ) {

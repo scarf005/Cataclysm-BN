@@ -151,13 +151,22 @@ if (EXP_GRID_TARGET)
     set(EXP_GRID_TARGET_DIR ${EXP_GRID_TARGET}/)
     set(EXP_GRID_TARGET_FLAG --target ${EXP_GRID_TARGET})
 endif ()
+# The local headless development preset uses RelWithDebInfo with optimization disabled.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR
+        (CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" AND CMAKE_CXX_FLAGS_RELWITHDEBINFO MATCHES "-O0"))
+    set(EXP_GRID_PROFILE debug)
+    set(EXP_GRID_PROFILE_FLAG "")
+else()
+    set(EXP_GRID_PROFILE release)
+    set(EXP_GRID_PROFILE_FLAG --release)
+endif()
 set(EXP_GRID_LIBRARY
-        ${CMAKE_BINARY_DIR}/rust/${EXP_GRID_TARGET_DIR}release/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
+        ${CMAKE_BINARY_DIR}/rust/${EXP_GRID_TARGET_DIR}${EXP_GRID_PROFILE}/${CMAKE_STATIC_LIBRARY_PREFIX}exp_grid${CMAKE_STATIC_LIBRARY_SUFFIX})
 find_program(CARGO cargo REQUIRED)
 file(GLOB_RECURSE EXP_GRID_SOURCES CONFIGURE_DEPENDS ${EXP_GRID_DIR}/src/*.rs)
 add_custom_command(
         OUTPUT ${EXP_GRID_LIBRARY}
-        COMMAND ${CARGO} build --release --locked --quiet --lib ${EXP_GRID_TARGET_FLAG}
+        COMMAND ${CARGO} build ${EXP_GRID_PROFILE_FLAG} --locked --quiet --lib ${EXP_GRID_TARGET_FLAG}
                 --manifest-path ${EXP_GRID_DIR}/Cargo.toml --target-dir ${CMAKE_BINARY_DIR}/rust
         DEPENDS ${EXP_GRID_SOURCES} ${EXP_GRID_DIR}/Cargo.toml ${EXP_GRID_DIR}/Cargo.lock
         COMMENT "Building the Rust library exp-grid"

@@ -13,6 +13,7 @@
 #include "input.h"
 #include "map/map.h"
 #include "npc.h"
+#include "npc/squad_deploy.h"
 #include "translations.h"
 #include "utils/string_utils.h"
 
@@ -479,7 +480,10 @@ auto follower_waypoints(const boundary_state& state) -> std::vector<waypoint_pla
         auto label = std::string{member->is_guarding() ? "Guard" : "Follow"};
         // A guard stays put. The path left from following is not where they are headed, and one
         // told to guard in talk has no post recorded but the square they stand on.
-        if (member->is_guarding() && !member->is_patrolling()) {
+        if (const auto deployed = squad_deploy::current(*member)) {
+            to = deployed->target;
+            label = deployed->state == squad_deploy::progress::holding ? "Hold" : "Deploy";
+        } else if (member->is_guarding() && !member->is_patrolling()) {
             if (member->guard_pos != tripoint_abs_ms::min()) { to = member->guard_pos; }
         } else if (member->goto_to_this_pos) {
             to = *member->goto_to_this_pos;

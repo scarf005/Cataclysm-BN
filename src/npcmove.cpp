@@ -48,6 +48,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h" // IWYU pragma: associated
+#include "npc/squad_deploy.h"
 #include "npc_class.h"
 #include "npctalk.h"
 #include "options.h"
@@ -1019,6 +1020,8 @@ void npc::move()
                has_charges( itype_oxygen_tank, 1 ) ||
                has_charges( itype_smoxygen_tank, 1 ) ) ) {
         action = npc_heal;
+    } else if( squad_deploy::take_turn( *this ) ) {
+        return;
     } else if( is_walking_with() && goto_to_this_pos && !in_vehicle && !sleep_at_this_pos &&
                !path.empty() && path.back() == abs_to_bub( *goto_to_this_pos ) &&
                get_map().passable( path.front() ) && !g->critter_at( path.front() ) &&

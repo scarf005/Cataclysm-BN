@@ -1726,6 +1726,16 @@ void npc::load( const JsonObject &data )
     data.read( "guardx", guard_pos.x() );
     data.read( "guardy", guard_pos.y() );
     data.read( "guardz", guard_pos.z() );
+    deployment.reset();
+    if( data.has_object( "exp_squad_post" ) ) {
+        const auto post = data.get_object( "exp_squad_post" );
+        squad_post order{};
+        if( post.read( "target", order.target ) && post.read( "dimension", order.dimension ) &&
+            post.read( "retry", order.retry ) && order.retry > 0_turns &&
+            post.read( "blocked", order.blocked ) ) {
+            deployment = std::move( order );
+        }
+    }
     if( data.read( "current_activity_id", act_id ) ) {
         current_activity_id = activity_id( act_id );
     } else if( activity ) {
@@ -1914,6 +1924,17 @@ void npc::store( JsonOut &json ) const
     json.member( "guardx", guard_pos.x() );
     json.member( "guardy", guard_pos.y() );
     json.member( "guardz", guard_pos.z() );
+    // Older games preserve generic creature values even after playing a different order.
+    // A game unaware of this command drops it on save, so it cannot revive a stale post.
+    if( deployment ) {
+        json.member( "exp_squad_post" );
+        json.start_object();
+        json.member( "target", deployment->target );
+        json.member( "dimension", deployment->dimension );
+        json.member( "retry", deployment->retry );
+        json.member( "blocked", deployment->blocked );
+        json.end_object();
+    }
     json.member( "current_activity_id", current_activity_id.str() );
     json.member( "pulp_location", pulp_location );
     json.member( "chair_pos", chair_pos );

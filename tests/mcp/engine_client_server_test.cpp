@@ -1,6 +1,9 @@
 #include "action.h"
 #include "avatar.h"
 #include "cata_utility.h"
+#include "catalua.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_presentation.h"
@@ -8,6 +11,7 @@
 #include "engine_client/game_session.h"
 #include "game.h"
 #include "game_client/client_input.h"
+#include "init.h"
 #include "input.h"
 #include "item.h"
 #include "json.h"
@@ -17,12 +21,14 @@
 #include "mcp/mcp_stdio.h"
 #include "messages.h"
 #include "npc.h"
+#include "npc/squad_deploy.h"
 #include "npctalk.h"
 #include "options.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "player_helpers.h"
 #include "rng.h"
+#include "type_id.h"
 #include "world.h"
 
 #include <algorithm>
@@ -866,6 +872,7 @@ TEST_CASE("squad orders publish follower waypoints", "[mcp][engine_client][engin
         if (frame.contains("id")) { replies[frame.at("id").dump()] = frame; }
     }
     CHECK(replies.at("1").at("result").at("capabilities").at("squad") == true);
+    CHECK(replies.at("1").at("result").at("capabilities").at("squad_deploy") == true);
     REQUIRE(replies.at("3").at("result").at("members").size() == 1);
     const auto& roster = replies.at("4").at("result").at("members");
     REQUIRE(roster.size() == 1);
@@ -945,6 +952,312 @@ TEST_CASE(
     } else {
         CHECK(follower.is_following());
     }
+}
+
+namespace {
+/// Two followers beside the avatar on an empty map, and a client that gives them orders. Each
+/// request comes from a connection of its own, because a pump without queued input ends its server.
+struct squad_scene {
+    using json = nlohmann::json;
+    tripoint_abs_ms avatar_start = get_avatar().abs_pos();
+    tripoint_bub_ms center{60, 60, 0};
+    map_boundary boundary;
+    std::vector<npc*> members;
+    json last_waypoints;
+
+    squad_scene() {
+        clear_map();
+        get_avatar().setpos(map_local_to_abs(g->m, center));
+        for (const auto& offset : {tripoint_east, tripoint_west}) {
+            auto& member = spawn_npc(center + offset, "test_talker");
+            g->add_npc_follower(member.getID());
+            member.set_attitude(NPCATT_FOLLOW);
+            member.set_fac(faction_id("your_followers"));
+            members.push_back(&member);
+        }
+    }
+    ~squad_scene() {
+        for (const auto* member : members) { g->remove_npc_follower(member->getID()); }
+        clear_npcs();
+        clear_map();
+        get_avatar().setpos(avatar_start);
+    }
+    auto ids() const -> json {
+        auto result = json::array();
+        for (const auto* member : members) { result.push_back(member->getID().get_value()); }
+        return result;
+    }
+    auto place(const tripoint_bub_ms& at) const -> json {
+        const auto abs = map_local_to_abs(g->m, at);
+        return {{"x", abs.x()},
+                {"y", abs.y()},
+                {"z", abs.z()},
+                {"dim", g->m.get_bound_dimension().str()}};
+    }
+    /// Sends `params`, with the current epoch and revision unless they are set, and gives the
+    /// reply.
+    auto send(json params, const std::string& method = "exp.squad.deploy") -> json {
+        auto test = fixture{};
+        REQUIRE(test.authority.publish_boundary());
+        const auto at = test.authority.at();
+        REQUIRE(at);
+        if (method == "exp.squad.deploy") {
+            if (!params.contains("epoch")) { params["epoch"] = at->epoch; }
+            if (!params.contains("revision")) { params["revision"] = std::to_string(at->revision); }
+        }
+        test.pump(hello + rpc(method, params.dump(), "3"));
+        const auto state = test.authority.boundary();
+        REQUIRE(state);
+        last_waypoints =
+            json::parse(serialize_boundary(*state)).at("stack").front().at("root").at("waypoints");
+        auto lines = std::istringstream{test.output.str()};
+        for (auto line = std::string{}; std::getline(lines, line);) {
+            auto frame = json::parse(line);
+            if (frame.value("id", 0) == 3) { return frame; }
+        }
+        FAIL("no reply to " << method);
+        return {};
+    }
+    auto deploy(const tripoint_bub_ms& at) -> json {
+        return send({{"npc_ids", ids()}, {"action", "deploy"}, {"target", place(at)}});
+    }
+    auto release() -> json { return send({{"npc_ids", ids()}, {"action", "release"}}); }
+    auto take_turns(const int count) -> void {
+        for (auto turn = 0; turn < count; ++turn) {
+            for (auto* member : members) {
+                member->set_moves(100);
+                member->move();
+            }
+        }
+    }
+    auto is_nobody_deployed() const -> bool {
+        return std::ranges::none_of(members, [](const auto* member) {
+            return squad_deploy::current(*member).has_value();
+        });
+    }
+};
+} // namespace
+
+TEST_CASE("drafting in place disables autonomous movement until release", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    auto& member = *scene.members.front();
+    const auto id = member.getID().get_value();
+    const auto start = member.abs_pos();
+    const auto answer = scene.send({{"action", "draft"}, {"npc_ids", {id}}});
+    INFO(answer.dump());
+    REQUIRE(answer.contains("result"));
+    REQUIRE(squad_deploy::current(member));
+    CHECK(squad_deploy::current(member)->target == start);
+    CHECK_FALSE(squad_deploy::current(*scene.members.back()));
+    auto& other = *scene.members.back();
+    const auto before = other.abs_pos();
+    other.path = {other.bub_pos() + tripoint_west};
+    scene.send(nlohmann::json::object(), "exp.squad.step");
+    CHECK(other.abs_pos() == before);
+    member.set_moves(100);
+    member.move();
+    CHECK(member.abs_pos() == start);
+    CHECK(member.get_moves() <= 0);
+    REQUIRE(scene.send({{"action", "release"}, {"npc_ids", {id}}}).contains("result"));
+    CHECK_FALSE(squad_deploy::current(member));
+}
+
+/// One order sends both followers to squares of their own. They walk there and stay on ordinary
+/// turns, although a follower would walk back to the avatar, and a release lets them do that.
+TEST_CASE("a deployed squad holds separate squares until released", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    const auto spot = scene.center + point_rel_ms(10, 0);
+    const auto reply = scene.deploy(spot);
+    INFO(reply.dump());
+    const auto& roster = reply.at("result").at("members");
+    REQUIRE(roster.size() == 2);
+    auto targets = std::vector<nlohmann::json>{};
+    for (const auto& member : roster) {
+        CHECK(member.at("deployment").at("state") == "moving");
+        CHECK(member.at("deployment").at("detail") == "");
+        CHECK(member.at("current_task").at("kind") == "deploy");
+        CHECK(member.at("current_task").at("target") == member.at("deployment").at("target"));
+        targets.push_back(member.at("deployment").at("target"));
+    }
+    CHECK(targets[0] != targets[1]);
+    CHECK(std::ranges::contains(targets, scene.place(spot)));
+    REQUIRE(scene.last_waypoints.size() == 2);
+    for (const auto& plan : scene.last_waypoints) {
+        CHECK(plan.at("legs").front().at("label") == "Deploy");
+        CHECK(std::ranges::contains(targets, plan.at("legs").front().at("to")));
+    }
+
+    // The button that moves followers without their turn leaves these two alone.
+    const auto before = scene.members[0]->abs_pos();
+    scene.send(nlohmann::json::object(), "exp.squad.step");
+    CHECK(scene.members[0]->abs_pos() == before);
+
+    scene.take_turns(30);
+    for (const auto* member : scene.members) {
+        const auto order = squad_deploy::current(*member);
+        REQUIRE(order);
+        CHECK(order->state == squad_deploy::progress::holding);
+        CHECK(member->abs_pos() == order->target);
+        CHECK(member->is_following());
+    }
+    scene.take_turns(10);
+    for (const auto* member : scene.members) {
+        CHECK(member->abs_pos() == squad_deploy::current(*member)->target);
+    }
+
+    const auto released = scene.release();
+    for (const auto& member : released.at("result").at("members")) {
+        CHECK_FALSE(member.contains("deployment"));
+        CHECK(member.at("current_task").is_null());
+    }
+    scene.take_turns(30);
+    for (const auto* member : scene.members) {
+        CHECK(rl_dist(member->bub_pos(), scene.center) < 6);
+    }
+}
+
+/// A request that is wrong for one member changes nobody.
+TEST_CASE("a refused squad deployment changes nobody", "[mcp][squad_deploy]") {
+    using json = nlohmann::json;
+    auto scene = squad_scene{};
+    const auto spot = scene.center + point_rel_ms(5, 0);
+    auto params =
+        json{{"npc_ids", scene.ids()}, {"action", "deploy"}, {"target", scene.place(spot)}};
+    SECTION("stale epoch") {
+        params["epoch"] = "another";
+        CHECK(scene.send(params).at("error").at("data").at("kind") == "stale_epoch");
+    }
+    SECTION("stale revision") {
+        params["revision"] = "999999";
+        CHECK(scene.send(params).at("error").at("data").at("kind") == "stale_revision");
+    }
+    SECTION("the same member twice") {
+        params["npc_ids"].push_back(params["npc_ids"].front());
+        CHECK(scene.send(params).at("error").at("code") == -32602);
+    }
+    SECTION("a member who is not here") {
+        params["npc_ids"].push_back(std::numeric_limits<int>::max());
+        CHECK(scene.send(params).contains("error"));
+    }
+    SECTION("a release with a target") {
+        params["action"] = "release";
+        CHECK(scene.send(params).at("error").at("code") == -32602);
+    }
+    SECTION("a release of members who are not deployed") {
+        CHECK(scene.release().contains("error"));
+    }
+    SECTION("a member with another order") {
+        scene.members[1]->goto_to_this_pos = map_local_to_abs(g->m, spot);
+        CHECK(scene.send(params).contains("error"));
+        CHECK(scene.members[1]->goto_to_this_pos.has_value());
+    }
+    SECTION("a spot behind walls") {
+        for (const auto& at : g->m.points_in_radius(spot, 2)) {
+            if (square_dist(at, spot) == 2) {
+                g->m.ter_set(at, ter_id("t_test_indestructible_wall"));
+            }
+        }
+        CHECK(scene.send(params).contains("error"));
+    }
+    CHECK(scene.is_nobody_deployed());
+}
+
+TEST_CASE("a squad can deploy down a single file corridor", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    const auto spot = scene.center + point_rel_ms(8, 0);
+    // The rear member must wait for the front one to clear the only route to the dead end.
+    for (const auto& at : g->m.points_in_radius(scene.center, 9)) {
+        if (at.y() != scene.center.y() || at.x() > spot.x() || at.x() < scene.center.x() - 1) {
+            g->m.ter_set(at, ter_id("t_test_indestructible_wall"));
+        }
+    }
+    // Keep the avatar in the same submap so the corridor coordinates stay local.
+    const auto outside = scene.center + point_rel_ms(0, 3);
+    g->m.ter_set(outside, ter_id("t_floor"));
+    get_avatar().setpos(map_local_to_abs(g->m, outside));
+    for (const auto* who : scene.members) {
+        INFO(who->bub_pos());
+        CHECK(g->m.passable(who->bub_pos()));
+    }
+    const auto answer = scene.deploy(spot);
+    INFO(answer.dump());
+    REQUIRE(answer.contains("result"));
+    // Both members act on the same clock, including the blocked follower's next retry.
+    const auto start_turn = calendar::turn;
+    const auto restore = on_out_of_scope([&] { calendar::turn = start_turn; });
+    for (auto tick = 0; tick < 30; ++tick) {
+        calendar::turn += 1_turns;
+        scene.take_turns(1);
+    }
+    for (const auto* member : scene.members) {
+        const auto order = squad_deploy::current(*member);
+        REQUIRE(order);
+        CHECK(order->state == squad_deploy::progress::holding);
+    }
+}
+
+/// The order is part of the saved NPC, so a loaded game goes on with it.
+TEST_CASE("a squad deployment survives saving", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    REQUIRE(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("result"));
+    auto& member = *scene.members[0];
+    const auto target = squad_deploy::current(member)->target;
+    auto saved = std::ostringstream{};
+    auto out = JsonOut{saved};
+    member.serialize(out);
+    squad_deploy::forget(member);
+    REQUIRE_FALSE(squad_deploy::current(member));
+    auto stored = std::istringstream{saved.str()};
+    auto in = JsonIn{stored};
+    // Deserialization assigns the saved ID, as it does for a newly constructed NPC.
+    member.setID(character_id(), true);
+    member.deserialize(in);
+    const auto loaded = squad_deploy::current(member);
+    REQUIRE(loaded);
+    CHECK(loaded->target == target);
+    for (auto turn = 0; turn < 20; ++turn) {
+        member.set_moves(100);
+        member.move();
+    }
+    CHECK(member.abs_pos() == target);
+}
+
+/// A spoken order replaces the deployment for good. An order of the squad panel is refused, because
+/// the player has to release the member first.
+TEST_CASE("other orders do not mix with a squad deployment", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    const auto spot = scene.center + point_rel_ms(6, 0);
+    REQUIRE(scene.deploy(spot).contains("result"));
+    auto& member = *scene.members[0];
+    const auto order = nlohmann::
+        json{{"npc_id", member.getID().get_value()},
+             {"orders", nlohmann::json::array({{{"guard_at", scene.place(spot)}}})}};
+    CHECK(scene.send(order, "exp.squad.order").contains("error"));
+    CHECK(squad_deploy::current(member));
+    CHECK_FALSE(member.is_guarding());
+
+    talk_function::assign_guard(member);
+    CHECK_FALSE(squad_deploy::current(member));
+    // Changing the order twice before the next turn must not revive the deployment.
+    talk_function::stop_guard(member);
+    CHECK_FALSE(squad_deploy::current(member));
+    CHECK(squad_deploy::current(*scene.members[1]));
+}
+
+/// The engine uses the function that Lua has now and checks what it answers.
+TEST_CASE("Lua chooses the squares of a squad and the engine checks them", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto restore = on_out_of_scope([] { cata::reload_lua_code(); });
+    lua.script(R"(game.mod_runtime["bn"].squad_deploy.assign = function() return { 1, 1 } end)");
+    CHECK(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("error"));
+    lua.script(R"(game.mod_runtime["bn"].squad_deploy.assign = function() end)");
+    CHECK(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("error"));
+    CHECK(scene.is_nobody_deployed());
+    lua.script(R"(game.mod_runtime["bn"].squad_deploy.assign = function() return { 2, 1 } end)");
+    CHECK(scene.deploy(scene.center + point_rel_ms(6, 0)).contains("result"));
+    CHECK(squad_deploy::current(*scene.members[1])->target
+          == map_local_to_abs(g->m, scene.center + point_rel_ms(6, 0)));
 }
 
 TEST_CASE("a follower told to guard is shown where they stand", "[mcp][engine_client]") {

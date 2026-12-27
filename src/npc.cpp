@@ -56,6 +56,7 @@
 #include "mutation.h"
 #include "npc_attitude_message.h"
 #include "npc_class.h"
+#include "npc/squad_deploy.h"
 #include "options.h"
 #include "output.h"
 #include "overmap/npc_owner.h"
@@ -785,6 +786,7 @@ auto npc::clear_transient_movement_state_after_reposition() -> void
     last_player_seen_pos = std::nullopt;
     last_seen_player_turn = 999;
     goto_to_this_pos = std::nullopt;
+    deployment.reset();
     sleep_at_this_pos = std::nullopt;
     wanted_item_pos = tripoint_bub_ms::min();
     guard_pos = tripoint_abs_ms::min();
@@ -3597,6 +3599,7 @@ std::pair<std::string, nc_color> npc::hp_description() const
 void npc::set_companion_mission( const tripoint_abs_omt &omt_pos, const std::string &role_id,
                                  const std::string &mission_id )
 {
+    squad_deploy::forget( *this );
     comp_mission.position = omt_pos;
     comp_mission.mission_id = mission_id;
     comp_mission.role_id = role_id;
@@ -3605,6 +3608,7 @@ void npc::set_companion_mission( const tripoint_abs_omt &omt_pos, const std::str
 void npc::set_companion_mission( const tripoint_abs_omt &omt_pos, const std::string &role_id,
                                  const std::string &mission_id, const tripoint_abs_omt &destination )
 {
+    squad_deploy::forget( *this );
     comp_mission.position = omt_pos;
     comp_mission.mission_id = mission_id;
     comp_mission.role_id = role_id;
@@ -3688,6 +3692,9 @@ void npc::set_attitude( npc_attitude new_attitude )
 {
     if( new_attitude == attitude ) {
         return;
+    }
+    if( new_attitude != NPCATT_FOLLOW && new_attitude != NPCATT_WAIT ) {
+        squad_deploy::forget( *this );
     }
     const auto before_activity = previous_attitude;
     previous_attitude = attitude;
