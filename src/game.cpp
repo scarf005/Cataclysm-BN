@@ -15705,6 +15705,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
     {
         ZoneScopedN( "travel_unload" );
         auto saved = false;
+        auto resume_morale = false;
         unload_npcs();
         for( monster &critter : all_monsters() ) {
             despawn_monster( critter );
@@ -15717,11 +15718,9 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         submap_loader.drain_lazy_loads();
         try {
             overmap_notes::write_unsaved();
-            // This save has no document of the character, and the server can only change an old one.
-            // The first save of the character hands the mood over again.
-            if( !active_world->player_file_exist( SAVE_EXTENSION ) ) {
-                morale_store::discard();
-            }
+            // Even a read can have sent new points. Without a character document the server
+            // would put them into the previous save, alongside the old inventory.
+            resume_morale = morale_store::suspend();
             active_world->start_save_tx();
             // All dimensions, because arriving drops the overmaps of the destination and power
             // portals change dimensions that the player is not in.
@@ -15738,6 +15737,11 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         }
         if( !saved ) {
             active_world->rollback_save_tx();
+        }
+        if( resume_morale ) {
+            morale_store::open();
+        }
+        if( !saved ) {
             load_npcs();
             here.spawn_monsters( true );
             if( in_vehicle ) {

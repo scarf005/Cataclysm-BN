@@ -128,21 +128,30 @@ auto open() -> bool
     return true;
 }
 
-auto discard() -> void
+namespace
+{
+auto take_back( const bool required ) -> bool
 {
     if( !is_held( body::mood() ) ) {
         let_go();
-        return;
+        return false;
     }
     const auto points = points_of( body::mood() );
     try {
         ask( "discard", held->player, json::object() );
     } catch( const std::exception &err ) {
+        if( required ) { throw; }
         DebugLog( DL::Error, DC::Main ) << "Could not discard the morale: " << err.what();
     }
     let_go();
     begin_again( points );
+    return true;
 }
+} // namespace
+
+auto discard() -> void { take_back( false ); }
+
+auto suspend() -> bool { return take_back( true ); }
 
 auto flush() -> void
 {

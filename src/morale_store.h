@@ -21,6 +21,9 @@ auto open() -> bool;
 /// Take the mood of the avatar back with all its points, and let the server forget it. The save has
 /// the member from the engine again until the next open().
 auto discard() -> void;
+/// Take back the mood for a map-only save. Throw if the server cannot release it.
+/// If true, call open() again after commit or rollback.
+auto suspend() -> bool;
 /// Send what the mood has collected. Every save calls it before it starts, because the server takes
 /// no change while one is open.
 auto flush() -> void;

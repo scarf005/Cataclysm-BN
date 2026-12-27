@@ -293,3 +293,27 @@ TEST_CASE("a renamed character keeps its held mood", "[morale_store][morale][sav
     REQUIRE(g->save(false));
     CHECK(food_in(on_disk()) == both);
 }
+
+/// A journey saves maps only. Try a queued bonus and one already sent by a read. In either case
+/// the previous character must stay intact until the next full save.
+TEST_CASE("dimension travel leaves saved morale alone", "[morale_store][morale][save]") {
+    const auto fixture = new_mood();
+    auto& you = get_avatar();
+    const auto origin = player_reality_bubble_origin();
+    const auto id = dimension_id("morale_other");
+    cheer(you, 20);
+    REQUIRE(g->save(false));
+    const auto saved = on_disk();
+    cheer(you, 30);
+    if (GENERATE(false, true)) { REQUIRE(you.get_morale(MORALE_FOOD_GOOD) > 30); }
+    REQUIRE(g->travel_to_dimension(id, world_type_id("default"), std::nullopt, origin));
+    CHECK(on_disk() == saved);
+    const auto both = you.get_morale(MORALE_FOOD_GOOD);
+    REQUIRE(both > 30);
+    CHECK(food_in(on_server()) == both);
+    REQUIRE(g->travel_to_dimension(dimension_id(), world_type_id(), std::nullopt, origin));
+    CHECK(on_disk() == saved);
+    REQUIRE(g->save(false));
+    CHECK(food_in(on_disk()) == both);
+    g->delete_dimension(id);
+}
