@@ -1,0 +1,20 @@
+[
+  {
+    "type": "TOOL",
+    "id": "test_spray_can",
+    "copy-from": "spray_can",
+    "name": "test spray can",
+  },
+  {
+    "type": "TOOL",
+    "id": "test_super_spray_can",
+    "copy-from": "super_spray_can",
+    "name": "test configurable spray can",
+  },
+  {
+    "type": "TOOL",
+    "id": "test_chipper",
+    "copy-from": "chipper",
+    "name": "test paint chipper",
+  },
+]

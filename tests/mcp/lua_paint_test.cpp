@@ -1,12 +1,15 @@
 #include "avatar.h"
 #include "catch/catch.hpp"
 #include "data_vars.h"
+#include "game_client/client_memory.h"
 #include "hsv_color.h"
+#include "input.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse.h"
 #include "map/map.h"
 #include "map/mapdata.h"
+#include "mcp/client_screen_support.h"
 #include "mcp/lua_use_support.h"
 #include "options_helpers.h"
 #include "type_id.h"
@@ -20,11 +23,10 @@ namespace {
 const auto red = RGBColor(98, 38, 37, 255);
 }
 
-/// Placing a can initializes its color and layer once. A configured can keeps both on the next
-/// drop.
+/// Placing a can initializes its color and layer once. Dropping it again keeps both.
 TEST_CASE("spray paint keeps its settings on placement", "[paint][iuse][lua]") {
     auto& you = start_state();
-    auto& can = give(you, "super_spray_can");
+    auto& can = give(you, "test_super_spray_can");
     CHECK_THAT(can.info_string(), Catch::Contains("Unknown"));
     can.on_map_placement(you.abs_pos());
     REQUIRE(can.has_var("PAINT_COLOR"));
@@ -60,7 +62,7 @@ TEST_CASE("spray paint keeps its settings on placement", "[paint][iuse][lua]") {
 TEST_CASE("paint changes the selected surface", "[paint][iuse][lua]") {
     const auto furniture = GENERATE(false, true);
     auto& you = start_state();
-    auto& can = give(you, "spray_can");
+    auto& can = give(you, "test_spray_can");
     can.set_var<RGBColor>("PAINT_COLOR", red);
     auto& here = get_map();
     const auto pos = you.bub_pos();
@@ -80,7 +82,7 @@ TEST_CASE("paint changes the selected surface", "[paint][iuse][lua]") {
     CHECK(vars.get<RGBColor>("tint_color") == red);
     CHECK(paint(can) == 0);
     CHECK(you.get_moves() == 70);
-    auto& chipper = give(you, "chipper");
+    auto& chipper = give(you, "test_chipper");
     CHECK_THAT(chipper.info_string(), Catch::Contains("Paint Solvent"));
     CHECK(paint(chipper) == 0);
     CHECK(vars.get("tint_color", "") == "#00000000");
@@ -92,7 +94,7 @@ TEST_CASE("paint changes the selected surface", "[paint][iuse][lua]") {
 TEST_CASE("paint colors only eligible items", "[paint][iuse][lua]") {
     auto& you = start_state();
     const auto select = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "true");
-    auto& can = give(you, "spray_can");
+    auto& can = give(you, "test_spray_can");
     can.set_var<RGBColor>("PAINT_COLOR", red);
     CHECK(use({.who = you, .it = can, .name = "paint_stuff_cfg", .answers = {pick("Foreground")}})
           == 0);
@@ -100,7 +102,7 @@ TEST_CASE("paint colors only eligible items", "[paint][iuse][lua]") {
     auto& here = get_map();
     here.add_item(east, item::spawn("test_rock"));
     here.add_item(east, item::spawn("test_rag"));
-    here.add_item(east, item::spawn("spray_can"));
+    here.add_item(east, item::spawn("test_spray_can"));
     you.set_moves(100);
     CHECK(
         use({.who = you,
@@ -115,11 +117,32 @@ TEST_CASE("paint colors only eligible items", "[paint][iuse][lua]") {
     }
 }
 
+/// An active item calls both uses in order. Cancel painting, then change the layer.
+TEST_CASE("active spray cans keep both prompts", "[paint][iuse][lua]") {
+    auto& you = start_state();
+    auto& can = give(you, "test_spray_can");
+    const auto screen = client_screen_test::screen_guard{};
+    auto prompts = 0;
+    game_client::memory::set_input_provider([&](const int /*timeout*/) {
+        REQUIRE(prompts < 2);
+        const auto shown = game_client::current_interaction();
+        if (++prompts == 1) {
+            CHECK(shown.title == "Paint What?");
+            return act("QUIT")(shown);
+        }
+        return pick("Background")(shown);
+    });
+    can.type->tick(you, can, you.bub_pos());
+    game_client::memory::set_input_provider({});
+    CHECK(prompts == 2);
+    CHECK(can.get_var("PAINT_LAYER") == "2");
+}
+
 /// The displayed vehicle part and its base item share the applied tint.
 TEST_CASE("paint colors a vehicle part", "[paint][iuse][lua]") {
     auto& you = start_state();
-    const auto select = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "true");
-    auto& can = give(you, "spray_can");
+    const auto select = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "false");
+    auto& can = give(you, "test_spray_can");
     can.set_var<RGBColor>("PAINT_COLOR", red);
     const auto east = you.bub_pos() + tripoint_east;
     auto& here = get_map();
@@ -137,17 +160,16 @@ TEST_CASE("paint colors a vehicle part", "[paint][iuse][lua]") {
         use({.who = you,
              .it = can,
              .name = "paint_stuff",
-             .answers = {pick("Vehicle"), act("CONFIRM"), act("CONFIRM")}})
+             .answers = {pick("Vehicle"), pick("Bicycle"), act("CONFIRM"), act("CONFIRM")}})
         == 1);
     CHECK(vp->part().get_color().fg == red);
     CHECK(vp->part().get_base().get_var<RGBColor>("tint_color", {}) == red);
 }
 
-/// A cancelled spray leaves the tile alone. Writing takes one charge even with zero charges per
-/// use.
+/// A cancelled spray leaves the tile alone. The use action sets the cost of writing.
 TEST_CASE("spraying graffiti uses the paint cost", "[paint][iuse][lua]") {
     auto& you = start_state();
-    auto& can = give(you, "spray_can");
+    auto& can = give(you, "test_spray_can");
     const auto east = you.bub_pos() + tripoint_east;
     CHECK(
         use({.who = you,
@@ -170,7 +192,7 @@ TEST_CASE("spraying graffiti uses the paint cost", "[paint][iuse][lua]") {
 TEST_CASE("painting a roof skips the seat", "[paint][iuse][lua]") {
     auto& you = start_state();
     const auto select = override_option("AUTOSELECT_SINGLE_VALID_TARGET", "true");
-    auto& can = give(you, "spray_can");
+    auto& can = give(you, "test_spray_can");
     can.set_var<RGBColor>("PAINT_COLOR", red);
     const auto seat = you.bub_pos() + tripoint(1, 1, 0);
     auto& here = get_map();
@@ -187,13 +209,14 @@ TEST_CASE("painting a roof skips the seat", "[paint][iuse][lua]") {
              .answers = {pick("Vehicle Roof"), act("RIGHT"), act("CONFIRM"), act("CONFIRM")}})
         == 1);
     CHECK(car->part(top).get_color().fg == red);
+    REQUIRE(vp.part_displayed());
     CHECK_FALSE(vp.part_displayed()->part().get_color().fg == red);
 }
 
 /// Paint in tile order and stop before the next tile would exceed the remaining charges.
 TEST_CASE("paint runs out part way through a row", "[paint][iuse][lua]") {
     auto& you = start_state();
-    auto& can = give(you, "spray_can");
+    auto& can = give(you, "test_spray_can");
     can.set_var<RGBColor>("PAINT_COLOR", red);
     can.ammo_set(can.ammo_default(), 1);
     REQUIRE(can.ammo_remaining() == 1);

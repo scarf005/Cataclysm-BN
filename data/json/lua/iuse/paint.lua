@@ -66,26 +66,30 @@ local function change_color(tool)
   tool:erase_var("tint_color_bg")
 end
 
+---@param params ItemUseParams
+local function configure(params)
+  if params.options.color_swap then
+    local menu = UiList.new()
+    menu:title(locale.gettext("Configure Painter"))
+    menu:add(1, locale.gettext("Change Layer"))
+    menu:add(2, locale.gettext("Change Color"))
+    local choice = menu:query()
+    if choice < 0 then return cancel() end
+    if choice == 2 then
+      change_color(params.item)
+      return 0
+    end
+  end
+  change_layer(params.item)
+  return 0
+end
+
 ---@type IuseFunctionTable
 uses.paint_stuff_cfg = {
   read = function(given) return options.with_defaults(given, { color_swap = false }) end,
   on_placed = function(params) paint_layer(params.item) end,
-  use = function(params)
-    if params.options.color_swap then
-      local menu = UiList.new()
-      menu:title(locale.gettext("Configure Painter"))
-      menu:add(1, locale.gettext("Change Layer"))
-      menu:add(2, locale.gettext("Change Color"))
-      local choice = menu:query()
-      if choice < 0 then return cancel() end
-      if choice == 2 then
-        change_color(params.item)
-        return 0
-      end
-    end
-    change_layer(params.item)
-    return 0
-  end,
+  use = configure,
+  on_tick = configure,
 }
 
 ---@param it Item
@@ -389,6 +393,7 @@ uses.paint_stuff = {
     return { { category = "TOOL", text = fill(locale.gettext("<bold>Paint Color</bold>: %s"), name) } }
   end,
   use = paint,
+  on_tick = paint,
 }
 
 return uses
