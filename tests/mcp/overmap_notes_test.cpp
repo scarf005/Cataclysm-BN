@@ -682,9 +682,8 @@ TEST_CASE(
 
     // Damaged while it is still in memory. No save can follow B's note before the file is bad,
     // because the server would check that note first.
-    world->start_save_tx();
+    // Inject damage outside the save transaction that validates open overmaps.
     world->write_overmap(dim.id.str(), pos, [](std::ostream& out) { out << "not an overmap"; });
-    world->commit_save_tx();
     const auto second_id = "notes_lost" + get_pid_string();
     get_avatar().set_save_id(second_id);
     dim.buffer().add_note(second, "theirs");

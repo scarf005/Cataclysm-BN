@@ -640,8 +640,8 @@ TEST_CASE("an overmap that failed to load is read again on arrival", "[dimension
         world->write_overmap(two.other.str(), pos, [&](std::ostream& out) { out << text; });
         world->commit_save_tx();
     };
-    write("not an overmap");
     unload_overmapbuffer_dimension(two.other);
+    write("not an overmap");
     const auto opening = capture_debugmsg_during([&] {
         get_overmapbuffer(two.other).get_om_global(away);
     });

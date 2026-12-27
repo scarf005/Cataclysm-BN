@@ -46,6 +46,7 @@
 #include "overmap_notes.h"
 #include "overmap_place.h"
 #include "overmap_special.h" // IWYU pragma: associated
+#include "overmap_store.h"
 #include "overmap_types.h"
 #include "overmapbuffer.h"
 #include "overmapbuffer_registry.h"
@@ -79,6 +80,7 @@
 #include <optional>
 #include <ostream>
 #include <ranges>
+#include <sstream>
 #include <tuple>
 #include <vector>
 #include <vehicle/vehicle.h>
@@ -980,6 +982,15 @@ void overmap::ter_set(const tripoint_om_omt& p, const oter_id& id) {
         return;
     }
 
+    if (prepare_store()) {
+        overmap_store::set(*this, {p, id});
+    } else if (store_session) {
+        pending_tiles.emplace_back(p, id);
+    }
+    set_local(p, id);
+}
+
+auto overmap::set_local(const tripoint_om_omt& p, const oter_id& id) -> void {
     layer[p.z() + OVERMAP_DEPTH].terrain[p.x()][p.y()] = id;
 }
 
@@ -1240,6 +1251,13 @@ auto overmap::find_random_omt(const std::pair<std::string, ot_match_type>& targe
 
 void overmap::process_mongroups() {
     const auto guard = std::lock_guard(*groups_mutex);
+    if (flush_store()) {
+        auto bins = std::istringstream(overmap_store::decay(*this));
+        auto input = JsonIn(bins);
+        replace_groups(input);
+        return;
+    }
+    mark_groups_dirty();
     for (auto it = zg.begin(); it != zg.end();) {
         mongroup& mg = it->second;
         if (mg.dying
@@ -1258,6 +1276,7 @@ void overmap::process_mongroups() {
 
 void overmap::clear_mon_groups() {
     const auto guard = std::lock_guard(*groups_mutex);
+    mark_groups_dirty();
     zg.clear();
 }
 
@@ -1297,7 +1316,9 @@ void overmap::migrate_oter_ids(const std::unordered_map<tripoint_om_omt, std::st
                 << "migrated oter_id '" << old_id << "' at " << pos_abs << " to '" << new_id.str()
                 << "'";
 
-            ter_set(pos, new_id);
+            if (!inbounds(pos)) { continue; }
+            set_local(pos, new_id);
+            if (store_eligible) { pending_tiles.emplace_back(pos, new_id.id()); }
         } else {
             debugmsg("oter_id migration defined from '%s' to invalid ter_id '%s'", old_id,
                      new_id.str());
@@ -1353,6 +1374,7 @@ void overmap::move_hordes() {
             continue;
         }
 
+        mark_groups_dirty();
         if (mg.horde_behaviour.empty()) { mg.horde_behaviour = one_in(2) ? "city" : "roam"; }
 
         // Gradually decrease interest.
@@ -1496,6 +1518,7 @@ void overmap::move_hordes() {
                     m.interest = 0; // Ensures that we will select a new target.
                     add_mon_group(m);
                 } else {
+                    mark_groups_dirty();
                     add_to_group->monsters.push_back(this_monster);
                 }
             } else { // Bad luck--the zombie would have joined a larger horde, but not this one.
@@ -1540,6 +1563,7 @@ void overmap::move_nemesis() {
         // fix_nemesis transfers ownership between overmaps after every group has moved.
         const auto key = project_remain<coords::om>(mg.abs_pos).remainder_tripoint;
         if (key == it->first) { return; }
+        mark_groups_dirty();
         auto moved = zg.extract(it);
         moved.key() = key;
         zg.insert(std::move(moved));
@@ -1551,6 +1575,7 @@ auto overmap::remove_nemesis() -> bool {
     for (std::multimap<tripoint_om_sm, mongroup>::iterator it = zg.begin(); it != zg.end();) {
         mongroup& mg = it->second;
         if (mg.horde_behaviour == "nemesis") {
+            mark_groups_dirty();
             zg.erase(it++);
             return true;
         }
@@ -1584,6 +1609,7 @@ void overmap::signal_hordes(const tripoint_abs_sm& p, const int sig_power) {
         // investigate the target at start.
         const int min_capped_inter = std::max(min_initial_inter, calculated_inter);
         if (roll < min_capped_inter) { // Rolling if horde interested in new signal
+            mark_groups_dirty();
             // TODO: Z-coordinate for mongroup targets
             const int targ_dist = rl_dist(p, mg.target);
             // TODO: Base this on targ_dist:dist ratio.
@@ -1609,6 +1635,7 @@ void overmap::signal_nemesis(const tripoint_abs_sm& p_abs_sm) {
         mongroup& mg = elem.second;
 
         if (mg.horde_behaviour == "nemesis") {
+            mark_groups_dirty();
             // If the horde is a nemesis, we set its target directly on the player.
             mg.set_target(p_abs_sm);
             mg.set_nemesis_target(p_abs_sm);
@@ -1845,11 +1872,15 @@ auto overmap::open(const dimension_id& dim_id) -> void {
         overmap::unserialize(fin, string_format("overmap terrain %d.%d", loc.x(), loc.y()));
     };
 
-    if (!g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader)) { generate(dim_id); }
+    const auto saved = g->get_active_world()->read_overmap(dim_id.str(), loc, ter_reader);
+    if (!saved) { generate(dim_id); }
     // Also for a new overmap: the server may hold notes that are not saved yet, and a damaged save
     // can lose an overmap and keep what the character saw of it. After a failed read the document
     // may still be good, so the overmap counts as not loaded and replaces nothing.
     read_notes();
+    if (!store_eligible || load_failed) { return; }
+    store_session = overmap_store::session();
+    if (store_session && !g->get_active_world()->is_save_tx_active()) { register_store(saved); }
 }
 
 auto overmap::notes_copy() -> overmap_notes::copy {
@@ -1861,6 +1892,7 @@ auto overmap::read_notes() -> void { overmap_notes::read(notes_copy()); }
 // Note: this may throw io errors from std::ofstream
 auto overmap::save(const dimension_id& dim_id) const -> void {
     if (load_failed) { return; }
+    flush_store();
     overmap_notes::save_seen(dim_id, loc);
     g->get_active_world()->write_overmap(dim_id.str(), loc, [&](std::ostream& stream) {
         serialize(stream);
@@ -1880,7 +1912,9 @@ void overmap::add_mon_group(const mongroup& group) {
     // the new system transforms them into groups of radius 1, this also
     // makes the diffuse setting obsolete (as it only controls how the radius
     // is interpreted) - it's only used when adding monster groups with function.
-    if (group.radius == 1) {
+    // A dying group can reach radius zero and still have members.
+    if (group.radius == 1 || (group.radius == 0 && group.dying)) {
+        mark_groups_dirty();
         zg.insert(std::pair<tripoint_om_sm, mongroup>(
             project_remain<coords::om>(group.abs_pos).remainder_tripoint, group));
         return;

@@ -542,6 +542,16 @@ auto read_group_bins( JsonIn &jsin, const auto &add ) -> void
 }
 } // namespace
 
+auto overmap::replace_groups( JsonIn &input ) -> void
+{
+    const auto reading = scoped_save_version( savegame_version );
+    auto next = decltype( zg ) {};
+    read_group_bins( input, [&]( const mongroup & group ) {
+        next.emplace( project_remain<coords::om>( group.abs_pos ).remainder_tripoint, group );
+    } );
+    zg.swap( next );
+}
+
 void overmap::load_monster_groups( JsonIn &jsin )
 {
     read_group_bins( jsin, [this]( const mongroup & group ) {
@@ -563,6 +573,10 @@ void overmap::load_legacy_monstergroups( JsonIn &jsin )
 void overmap::unserialize( std::istream &fin, const std::string &file_path )
 {
     const auto version = read_save_version( fin );
+    // The store opens version 30 documents. Let the engine upgrade older saves first.
+    if( version < 30 ) {
+        store_eligible = false;
+    }
     const auto reading = scoped_save_version( version );
     JsonIn jsin( fin, file_path );
     jsin.start_object();
@@ -576,6 +590,7 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                 int count = 0;
                 std::string tmp_ter;
                 oter_id tmp_otid( 0 );
+                auto migrating = false;
                 for( int j = 0; j < OMAPY; j++ ) {
                     for( int i = 0; i < OMAPX; i++ ) {
                         if( count == 0 ) {
@@ -583,10 +598,9 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                             jsin.read( tmp_ter );
                             jsin.read( count );
                             jsin.end_array();
-                            if( is_oter_id_obsolete( tmp_ter ) ) {
-                                for( int p = i; p < i + count; p++ ) {
-                                    oter_id_migrations.emplace( tripoint_om_omt( p, j, z - OVERMAP_DEPTH ), tmp_ter );
-                                }
+                            migrating = is_oter_id_obsolete( tmp_ter );
+                            if( migrating ) {
+                                tmp_otid = oter_omt_obsolete;
                             } else if( oter_str_id( tmp_ter ).is_valid() ) {
                                 tmp_otid = oter_id( tmp_ter );
                             } else {
@@ -595,6 +609,10 @@ void overmap::unserialize( std::istream &fin, const std::string &file_path )
                             }
                         }
                         count--;
+                        // A run may span several rows.
+                        if( migrating ) {
+                            oter_id_migrations.emplace( tripoint_om_omt( i, j, z - OVERMAP_DEPTH ), tmp_ter );
+                        }
                         layer[z].terrain[i][j] = tmp_otid;
                     }
                 }
@@ -900,7 +918,6 @@ struct mongroup_hash {
 
 void overmap::save_monster_groups( JsonOut &jout ) const
 {
-    jout.member( "monster_groups" );
     jout.start_array();
     // Bin groups by their fields, except positions and monsters
     std::unordered_map<mongroup, std::list<tripoint_abs_sm>, mongroup_hash, mongroup_bin_eq>
@@ -997,6 +1014,7 @@ void overmap::serialize( std::ostream &fout ) const
     json.start_object();
     serialize_land( json );
 
+    json.member( "monster_groups" );
     save_monster_groups( json );
     fout << '\n';
 

@@ -19,6 +19,7 @@
 #include "mod_manager.h"
 #include "output.h"
 #include "overmap/overmap_notes.h"
+#include "overmap/overmap_store.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "utils/path_info.h"
 #include "utils/string_utils.h"
@@ -610,6 +611,15 @@ auto world::rename_player( const std::string &from, const std::string &to ) -> b
     }
 }
 
+auto overmap_store::session() -> std::optional<std::uint64_t>
+{
+    if( !opened_world || !g || !world_generator || g->get_active_world() != opened_world ||
+        g->has_gametype() || !has_server() || !calculation::can_ask() ) {
+        return std::nullopt;
+    }
+    return opened_number;
+}
+
 void world::start_save_tx()
 {
     if( is_save_tx_active() ) {
@@ -618,6 +628,9 @@ void world::start_save_tx()
     // Every save starts here: the player's, the one of travel and the one of a death.
     if( unread_land::stands_on() ) {
         throw std::runtime_error( unread_land::why_no_save() );
+    }
+    if( opened_world == this ) {
+        overmap_store::flush_all();
     }
     save_number = request( "world.begin", json::object() ).result.at( "save" ).get<uint64_t>();
     save_tx_start_ts = now_in_ms();
@@ -646,6 +659,7 @@ int64_t world::commit_save_tx()
     }
     const auto duration = now_in_ms() - save_tx_start_ts;
     save_tx_start_ts = 0;
+    overmap_store::finish_save();
     if( packed.is_string() ) {
         calculation::tell_player( string_format(
                                       _( "The game is saved, but not all of the save is in its place yet.  The next save tries again.  Until then, do not move or change this folder:\n%1$s\n\n%2$s" ),
@@ -666,6 +680,7 @@ auto world::rollback_save_tx() -> void
         dbg( DL::Error ) << "Unable to abandon a save: " << err.what();
     }
     save_tx_start_ts = 0;
+    overmap_store::finish_save();
 }
 
 auto world::exists( const json &name ) const -> bool

@@ -32,6 +32,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmap/omdata.h"
+#include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "math/shadowcasting.h"
 #include "scent_map.h"
@@ -1832,10 +1833,14 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
 
     // Coordinates of the overmap terrain that should be generated.
     const tripoint_abs_omt omt_pos( project_to<coords::omt>( tc ), target.z() );
-    const oter_id &omt_ref = get_overmapbuffer( get_map().get_bound_dimension() ).ter( omt_pos );
-    // Copy to store the original value, to restore it upon canceling
-    const oter_id orig_oters = omt_ref;
-    get_overmapbuffer( get_map().get_bound_dimension() ).ter_set( omt_pos, oter_id( gmenu.ret ) );
+    const auto tile = get_overmapbuffer( get_map().get_bound_dimension() ).get_om_global( omt_pos );
+    if( !overmap::inbounds( tile.local ) ) {
+        return;
+    }
+    const auto &omt_ref = tile.om->ter( tile.local );
+    const auto orig_oters = omt_ref;
+    auto restore = on_out_of_scope( [&] { tile.om->set_local( tile.local, orig_oters ); } );
+    tile.om->set_local( tile.local, oter_id( gmenu.ret ) );
     map tmpmap( 2 );
     map &here = get_map();
     mapbuffer preview_buffer;
@@ -1940,7 +1945,7 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
     do {
         if( gmenu.selected != lastsel ) {
             lastsel = gmenu.selected;
-            get_overmapbuffer( get_map().get_bound_dimension() ).ter_set( omt_pos, oter_id( gmenu.selected ) );
+            tile.om->set_local( tile.local, oter_id( gmenu.selected ) );
             swap_buffers();
             regenerate_tmpmap( preview_buffer );
             swap_buffers();
@@ -1961,6 +1966,10 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
 
         gpmenu.query( false, get_option<int>( "BLINK_SPEED" ) * 3 );
 
+        if( gpmenu.ret == 2 || gpmenu.ret == 3 ) {
+            tile.om->ter_set( tile.local, omt_ref );
+            restore.cancel();
+        }
         if( gpmenu.ret == 0 ) {
             swap_buffers();
             regenerate_tmpmap( preview_buffer );
@@ -1998,11 +2007,6 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
         // we didn't apply, so restore the original map
         swap_buffers();
         invalidate_cache();
-        if( gpmenu.ret != 3 ) {
-            // we also didn't apply the OMT
-            get_overmapbuffer( get_map().get_bound_dimension() ).ter_set( omt_pos, orig_oters );
-
-        }
     }
     gmenu.border_color = c_magenta;
     gmenu.hilight_color = h_white;

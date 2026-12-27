@@ -32,6 +32,7 @@
 #include "overmap.h"
 #include "overmap_connection.h"
 #include "overmap_special.h"
+#include "overmap_store.h"
 #include "overmap_types.h"
 #include "overmapbuffer_registry.h"
 #include "popup.h"
@@ -119,6 +120,7 @@ auto overmapbuffer::get(const point_abs_om& p) -> overmap& {
     });
     // Note: fix_mongroups might load other overmaps, so overmaps.back() is not
     // necessarily the overmap at (x,y)
+    new_om->store_eligible = this == &get_overmapbuffer(dimension_id_);
     new_om->populate(dimension_id_);
     fix_mongroups(*new_om);
     fix_nemesis(*new_om);
@@ -156,6 +158,7 @@ void overmapbuffer::transfer_groups(overmap& source, const bool nemesis_only) {
         for (auto it = source.zg.begin(); it != source.zg.end();) {
             const auto& group = it->second;
             if (!nemesis_only && group.empty()) {
+                source.mark_groups_dirty();
                 it = source.zg.erase(it);
                 continue;
             }
@@ -182,6 +185,7 @@ void overmapbuffer::transfer_groups(overmap& source, const bool nemesis_only) {
                 continue;
             }
             target->add_mon_group(group);
+            source.mark_groups_dirty();
             it = source.zg.erase(it);
             if (nemesis_only) { return; }
         }
@@ -256,6 +260,9 @@ void overmapbuffer::clear() {
     submap_loader.discard_lazy_loads();
     // The answers that the workers left behind belong to these overmaps.
     mapgen_server::forget_answers();
+    if (has_any_overmapbuffer(dimension_id_) && this == &get_overmapbuffer(dimension_id_)) {
+        overmap_store::discard(dimension_id_);
+    }
     write_lock<std::shared_mutex> _l(mutex);
 
     overmaps.clear();
@@ -542,6 +549,7 @@ auto overmapbuffer::create_horde(const mongroup& group) -> mongroup* {
     copy.abs_pos = group.abs_pos;
 
     if (copy.radius == 1) {
+        om.mark_groups_dirty();
         auto inserted = om.zg.emplace(proj.remainder_tripoint, copy);
         return &inserted->second;
     }
@@ -585,6 +593,8 @@ auto overmapbuffer::groups_at(const tripoint_abs_sm& p) -> std::vector<mongroup*
         if (mg.empty()) { continue; }
         // One that walked out to an overmap that is not there or not readable waits here.
         if (project_to<coords::om>(mg.abs_pos.xy()) != omp) { continue; }
+        // Spawning, monster deaths and Lua can change a borrowed group in place.
+        om.mark_groups_dirty();
         result.push_back(&mg);
     }
     return result;

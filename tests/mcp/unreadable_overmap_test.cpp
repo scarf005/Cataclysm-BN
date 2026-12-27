@@ -53,6 +53,8 @@ struct unreadable_neighbour {
     }
     static auto overmaps() -> overmapbuffer& { return get_overmapbuffer(dimension_id()); }
     static auto write(const std::string& text) -> void {
+        // Close the terrain before replacing its document with a broken one.
+        forget_overmaps();
         auto* const world = g->get_active_world();
         world->start_save_tx();
         world->write_overmap("", west, [&](std::ostream& out) { out << text; });

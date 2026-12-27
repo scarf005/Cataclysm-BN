@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <iosfwd>
@@ -341,6 +342,10 @@ public:
 
     void clear_mon_groups();
 
+    /// Send outstanding changes before world.begin, standalone saves and daily decay.
+    /// Returns whether the server owns this overmap and can take changes.
+    auto flush_store() const -> bool;
+
 private:
     /// Guards the group index. Insertion can split a group or run inside a transfer.
     /// Keep the lock movable with the overmap. Borrowed group pointers stay on the game thread.
@@ -385,6 +390,20 @@ public:
 
 private:
     friend class overmapbuffer;
+    friend class editmap;
+    /// Only the world buffer can register a successfully populated overmap.
+    bool store_eligible = false;
+    std::optional<std::uint64_t> store_session;
+    mutable bool store_registered = false;
+    mutable bool groups_dirty = false;
+    mutable std::vector<std::pair<tripoint_om_omt, oter_id>> pending_tiles;
+    auto register_store(bool saved) const -> void;
+    auto prepare_store() const -> bool;
+    auto set_local(const tripoint_om_omt& at, const oter_id& id) -> void;
+    auto mark_groups_dirty() -> void {
+        if (store_session) { groups_dirty = true; }
+    }
+    auto replace_groups(JsonIn& input) -> void;
 
     std::vector<shared_ptr_fast<npc>> npcs;
 

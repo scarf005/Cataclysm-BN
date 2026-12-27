@@ -12,6 +12,7 @@
 #include "mapgen/mapgen_server.h"
 #include "options.h"
 #include "overmap.h"
+#include "overmap_store.h"
 #include "overmapbuffer.h"
 #include "rng.h"
 #include "utils/enum_conversions.h"
@@ -252,7 +253,12 @@ auto overmapbuffer::place_special(json request, std::vector<overmap*> oms)
         }
         for (auto& more : additions) {
             auto& om = *more.om;
-            for (const auto& [p, id] : more.tiles) { om.ter_set(p, id); }
+            if (om.prepare_store()) {
+                overmap_store::set_batch(om, more.tiles);
+            } else if (om.store_session) {
+                om.pending_tiles.append_range(more.tiles);
+            }
+            for (const auto& [p, id] : more.tiles) { om.set_local(p, id); }
             const auto first = static_cast<int>(om.mapgen_arg_storage.size());
             om.mapgen_arg_storage.resize(first + more.arguments);
             for (const auto& [p, index] : more.owners) { om.mapgen_args_index[p] = first + index; }

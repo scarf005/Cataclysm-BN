@@ -3,7 +3,7 @@
 // Include the full definitions so unique_ptr destructors can be instantiated
 // in this translation unit only.
 #include "overmap.h"
-#include "overmap_notes.h"
+#include "overmap_store.h"
 #include "overmapbuffer.h"
 #include "thread_pool.h"
 
@@ -82,6 +82,7 @@ auto has_any_overmapbuffer(const dimension_id& dim_id) -> bool {
 }
 
 auto unload_overmapbuffer_dimension(const dimension_id& dim_id) -> void {
+    overmap_store::discard(dim_id);
     registry().unload_dimension(dim_id);
 }
 
@@ -102,7 +103,6 @@ auto save_all_overmapbuffers() -> void {
         dimension_id dim_id;
         overmap* om;
     };
-    overmap_notes::write_unsaved();
     auto loaded = std::vector<dimension_overmap>{};
     for_each_overmapbuffer([&](const dimension_id& dim_id, overmapbuffer& buf) {
         std::ranges::transform(buf.loaded_overmaps(), std::back_inserter(loaded), [&](overmap* om) {

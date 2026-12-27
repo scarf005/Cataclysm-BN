@@ -1699,6 +1699,7 @@ bool game::cleanup_at_end()
             try {
                 // Queued squares can add notes, which the server does not take while a save is open.
                 submap_loader.drain_lazy_loads();
+                overmap_notes::write_unsaved();
                 world->start_save_tx();
                 // The maps with the NPCs in them, the missions and factions, the artifacts, and the
                 // favourite recipes for the next character.
@@ -4615,6 +4616,7 @@ bool game::save( bool quitting )
     try {
         // Queued squares can add notes, which the server does not take while a save is open.
         submap_loader.drain_lazy_loads();
+        overmap_notes::write_unsaved();
         world->start_save_tx();
     } catch( const std::exception &err ) {
         // Not in the block below, because a hook of the save can ask for another one.
@@ -4625,8 +4627,7 @@ bool game::save( bool quitting )
     try {
         cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
         reset_save_ids( time( nullptr ), quitting );
-        // The maps first: the save makes overmaps that only have notes, and what they place goes into
-        // the two files after them.
+        // Save the maps before the files that refer to their NPCs and missions.
         if( !save_maps() ||
             !save_factions_missions_npcs() ||
             !save_artifacts() ||
@@ -15693,6 +15694,7 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         // Lazy load workers can load overmaps and submaps while they are saved.
         submap_loader.drain_lazy_loads();
         try {
+            overmap_notes::write_unsaved();
             active_world->start_save_tx();
             // All dimensions, because arriving drops the overmaps of the destination and power
             // portals change dimensions that the player is not in.
