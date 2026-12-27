@@ -1,8 +1,11 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_utility.h"
+#include "catalua/catalua_impl.h"
+#include "catalua_sol.h"
 #include "catch/catch.hpp"
 #include "game.h"
+#include "init.h"
 #include "item.h"
 #include "itype.h"
 #include "iuse_actor.h"
@@ -17,6 +20,7 @@
 #include "state_helpers.h"
 #include "type_id.h"
 
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -51,6 +55,23 @@ TEST_CASE("a delayed transform waits for manual activation", "[iuse][lua][lua_tr
     CHECK(you.get_moves() == moves - 25);
 }
 
+/// Unpacking the LAW must attach its strap after loading the rocket. An active item with a
+/// nonzero counter shows whether finish_transform ran after both sets of gun mods.
+TEST_CASE("unpacking the LAW finishes the gun transform", "[iuse][lua][lua_transform]") {
+    auto& you = lua_use_test::start_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& launcher = lua_use_test::give(you, "LAW_Packed");
+    launcher.activate();
+    launcher.set_counter(5);
+    CHECK(lua_use_test::use({.who = you, .it = launcher, .name = "transform"}) == 0);
+    REQUIRE(launcher.typeId() == itype_id("LAW"));
+    CHECK(launcher.ammo_current() == itype_id("66mm_HEAT"));
+    CHECK(launcher.ammo_remaining() == 1);
+    CHECK(launcher.gunmod_find(itype_id("shoulder_strap")));
+    CHECK_FALSE(launcher.is_active());
+    CHECK(launcher.get_counter() == 0);
+}
+
 /// A restricted piece refuses manual activation, follows the control and switches off on removal.
 TEST_CASE("a set transforms a worn piece", "[iuse][lua][lua_transform]") {
     auto& you = lua_use_test::start_state();
@@ -68,6 +89,58 @@ TEST_CASE("a set transforms a worn piece", "[iuse][lua][lua_transform]") {
     REQUIRE(you.takeoff(piece));
     CHECK(piece.typeId() == itype_id("test_lamp_shirt"));
     CHECK_FALSE(piece.is_active());
+}
+
+/// A saved monster type can disappear with a mod. Invoke the item through the character so
+/// an erroneous charge cost would remove the artificial womb and its saved specimen.
+TEST_CASE("an invalid deployment preserves the saved specimen", "[iuse][lua][lua_transform]") {
+    auto& you = lua_use_test::start_state();
+    const auto cleanup = on_out_of_scope([] { clear_all_state(); });
+    auto& device = lua_use_test::give(you, "embryo");
+    device.activate();
+    device.set_var("place_monster_override", "mon_test_missing_specimen");
+    device.set_var("place_monster_override_name", "Lookout");
+    const auto moves = you.get_moves();
+    REQUIRE_FALSE(you.invoke_item(&device, "place_monster"));
+    REQUIRE(you.has_item(device));
+    CHECK(device.is_active());
+    CHECK(device.typeId() == itype_id("embryo"));
+    CHECK(device.get_var("place_monster_override") == "mon_test_missing_specimen");
+    CHECK(device.get_var("place_monster_override_name") == "Lookout");
+    CHECK(you.get_moves() == moves);
+
+    // Mods can also call the binding directly, without the actor's validation.
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto script = lua.load(R"(
+        local item = ...
+        local id = MonsterTypeId.new(item:get_var_str("place_monster_override", ""))
+        return item:deploy_monster({ type = id, no_drops = true, around = true, choose = error })
+    )");
+    REQUIRE(script.valid());
+    const auto result = sol::protected_function(script)(&device);
+    REQUIRE(result.valid());
+    CHECK(result.get_type() == sol::type::lua_nil);
+    CHECK(device.is_active());
+}
+
+/// A script can keep a round after dropping the temporary slots. Collect both tables before
+/// reading the id so the script has to own the value.
+TEST_CASE("a round outlives its monster ammo slot", "[iuse][lua][lua_transform]") {
+    auto turret = monster(mtype_id("mon_test_ammo_variants"));
+    REQUIRE(turret.type->starting_ammo.size() == 1);
+    auto& lua = DynamicDataLoader::get_instance().lua->lua;
+    const auto script = lua.load(R"(
+        local monster = ...
+        local id = monster:ammo_slots()[1].rounds[1]
+        collectgarbage("collect")
+        collectgarbage("collect")
+        return id:str(), type(monster:ammo_slots()[1].rounds)
+    )");
+    REQUIRE(script.valid());
+    const auto result = sol::protected_function(script)(&turret);
+    REQUIRE(result.valid());
+    CHECK(result.get<std::string>(0) == turret.type->starting_ammo.begin()->first.str());
+    CHECK(result.get<std::string>(1) == "table");
 }
 
 /// The same deployment loads both compatible rounds in slot order, up to capacity.

@@ -32,7 +32,6 @@
 #include <array>
 #include <map>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -144,7 +143,7 @@ auto reg_map_methods(sol::state& lua) -> void {
 /// The unplaced monster stays owned here. Only its name crosses into the selection prompt.
 auto deploy_monster(item& it, const sol::table& opts) -> monster* {
     const auto type = opts.get<mtype_id>("type");
-    if (!type.is_valid()) { throw std::invalid_argument("Invalid monster type " + type.str()); }
+    if (!type.is_valid()) { return nullptr; }
     const auto mon = make_shared_fast<monster>(type);
     mon->init_from_item(it);
     if (opts.get_or("no_drops", false)) {
@@ -207,7 +206,7 @@ auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
     luna::set_fx(menu, "query_spells", &query_spells);
 
     auto it = lua.get<sol::usertype<item>>("Item");
-    DOC("Initializes a monster from this item and runs spawn hooks before choosing its tile. Nil on cancellation or failed placement.");
+    DOC("Initializes a monster from this item and runs spawn hooks before choosing its tile. Nil on invalid type, cancellation or failed placement.");
     DOC_PARAMS(
         "opts: { type: MonsterTypeId, no_drops: boolean, around: boolean, choose: fun(name: string): TripointBubMs? }");
     DOC_RETURNS("Monster?");
@@ -219,8 +218,11 @@ auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
         auto lua = sol::state_view(state);
         auto slots = lua.create_table();
         for (const auto& [id, capacity] : mon.type->starting_ammo) {
-            slots.add(lua.create_table_with(
-                "id", itype_id(id), "capacity", capacity, "rounds", mon.ammo_slot_items(id)));
+            const auto items = mon.ammo_slot_items(id);
+            auto rounds = lua.create_table(static_cast<int>(items.size()), 0);
+            for (const auto& round : items) { rounds.add(itype_id(round)); }
+            slots.add(
+                lua.create_table_with("id", itype_id(id), "capacity", capacity, "rounds", rounds));
         }
         return slots;
     });

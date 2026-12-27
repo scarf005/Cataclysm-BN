@@ -37,6 +37,7 @@ if (BUILD_TESTING AND MCP)
         state_helpers.cpp options_helpers.cpp mcp/client_screen_support.cpp ${CATA_TEST_REAL_MESSAGES}
         # Exercise the same Lua actions with both the real message log and the test log.
         mcp/fresh_world.cpp mcp/lua_use_support.cpp
+        mcp/lua_use_options_test.cpp mcp/lua_transform_test.cpp
         mcp/lua_examine_stations_test.cpp mcp/lua_examine_furniture_test.cpp
         mcp/lua_work_uses_test.cpp mcp/lua_paint_test.cpp mcp/lua_planter_test.cpp mcp/lua_cooker_test.cpp
         mcp/lua_autoclave_use_test.cpp mcp/lua_deployed_furniture_test.cpp mcp/lua_fish_trap_test.cpp

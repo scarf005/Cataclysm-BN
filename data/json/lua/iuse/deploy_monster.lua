@@ -60,6 +60,7 @@ local function deploy(params)
   local opts = params.options
   local override = item:has_var("place_monster_override")
   local id = override and MonsterTypeId.new(item:get_var_str("place_monster_override", "")) or opts.monster_id
+  if not id:is_valid() then return 0 end
   if item:has_flag(JsonFlagId.new("RADIO_MOD")) then item:activate() end
   local around = opts.place_randomly or item:is_active()
   local origin = item:is_active() and params.pos or user:get_pos_ms()

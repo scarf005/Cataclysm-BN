@@ -195,12 +195,12 @@ local function convert(params, timer)
   if ammo:is_null() then item:set_charges(qty) else item:ammo_set(ammo, qty) end
   if item:is_gun() then
     local gun = opts.target:obj():slot_gun()
-    for _, id in ipairs(gun.built_in_mods) do
+    for _, id in pairs(gun.built_in_mods) do
       local mod = gapi.create_item(id, qty)
       mod:set_flag(JsonFlagId.new("IRREMOVABLE"))
       item:put_in(mod)
     end
-    for _, id in ipairs(gun.default_mods) do item:put_in(gapi.create_item(id, qty)) end
+    for _, id in pairs(gun.default_mods) do item:put_in(gapi.create_item(id, qty)) end
   end
 end
 
