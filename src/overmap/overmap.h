@@ -26,6 +26,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -341,6 +342,9 @@ public:
     void clear_mon_groups();
 
 private:
+    /// Guards the group index. Insertion can split a group or run inside a transfer.
+    /// Keep the lock movable with the overmap. Borrowed group pointers stay on the game thread.
+    std::unique_ptr<std::recursive_mutex> groups_mutex = std::make_unique<std::recursive_mutex>();
     std::multimap<tripoint_om_sm, mongroup> zg;
 
 public:

@@ -872,11 +872,14 @@ auto overmap::populate(const dimension_id& dim_id) -> void {
     try {
         open(dim_id);
     } catch (const std::exception& err) {
-        load_failed = true;
+        {
+            const auto guard = std::lock_guard(*groups_mutex);
+            load_failed = true;
+            zg.clear();
+        }
         // What was read before the fault would walk to the neighbours, which are saved. Once the
         // file is repaired, it would be in the world twice.
         npcs.clear();
-        zg.clear();
         monster_map->clear();
         // A mission would look for a house in a city whose land may not be there.
         cities.clear();
@@ -1236,6 +1239,7 @@ auto overmap::find_random_omt(const std::pair<std::string, ot_match_type>& targe
 }
 
 void overmap::process_mongroups() {
+    const auto guard = std::lock_guard(*groups_mutex);
     for (auto it = zg.begin(); it != zg.end();) {
         mongroup& mg = it->second;
         if (mg.dying
@@ -1252,7 +1256,10 @@ void overmap::process_mongroups() {
     }
 }
 
-void overmap::clear_mon_groups() { zg.clear(); }
+void overmap::clear_mon_groups() {
+    const auto guard = std::lock_guard(*groups_mutex);
+    zg.clear();
+}
 
 
 static std::map<std::string, std::string> oter_id_migrations;
@@ -1334,6 +1341,7 @@ void mongroup::wander(const overmap& om) {
 }
 
 void overmap::move_hordes() {
+    const auto guard = std::lock_guard(*groups_mutex);
     // Prevent hordes to be moved twice by putting them in here after moving.
     decltype(zg) tmpzg;
     // MOVE ZOMBIE GROUPS
@@ -1504,6 +1512,7 @@ void overmap::move_hordes() {
 }
 
 void overmap::move_nemesis() {
+    const auto guard = std::lock_guard(*groups_mutex);
     const auto it = std::ranges::find_if(zg, [](const auto& entry) {
         return entry.second.horde && entry.second.horde_behaviour == "nemesis";
     });
@@ -1538,6 +1547,7 @@ void overmap::move_nemesis() {
 }
 
 auto overmap::remove_nemesis() -> bool {
+    const auto guard = std::lock_guard(*groups_mutex);
     for (std::multimap<tripoint_om_sm, mongroup>::iterator it = zg.begin(); it != zg.end();) {
         mongroup& mg = it->second;
         if (mg.horde_behaviour == "nemesis") {
@@ -1554,6 +1564,7 @@ auto overmap::remove_nemesis() -> bool {
  * @param sig_power - power of signal or max distance for reaction of zombies
  */
 void overmap::signal_hordes(const tripoint_abs_sm& p, const int sig_power) {
+    const auto guard = std::lock_guard(*groups_mutex);
     for (auto& elem : zg) {
         mongroup& mg = elem.second;
         if (!mg.horde) { continue; }
@@ -1593,6 +1604,7 @@ void overmap::signal_hordes(const tripoint_abs_sm& p, const int sig_power) {
 }
 
 void overmap::signal_nemesis(const tripoint_abs_sm& p_abs_sm) {
+    const auto guard = std::lock_guard(*groups_mutex);
     for (std::pair<const tripoint_om_sm, mongroup>& elem : zg) {
         mongroup& mg = elem.second;
 
@@ -1863,6 +1875,7 @@ void overmap::save() const {
 }
 
 void overmap::add_mon_group(const mongroup& group) {
+    const auto guard = std::lock_guard(*groups_mutex);
     // Monster groups: the old system had large groups (radius > 1),
     // the new system transforms them into groups of radius 1, this also
     // makes the diffuse setting obsolete (as it only controls how the radius

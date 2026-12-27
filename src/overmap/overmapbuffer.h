@@ -647,6 +647,7 @@ private:
      * Move the nemesis horde into the overmap matching its absolute position.
      */
     void fix_nemesis(overmap& new_overmap);
+    void transfer_groups(overmap& source, bool nemesis_only);
     /**
      * Moves out-of-bounds NPCs to the overmaps they should be in.
      */

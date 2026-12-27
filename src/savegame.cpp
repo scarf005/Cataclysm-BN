@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <ostream>
 #include <ranges>
 #include <sstream>
@@ -902,12 +903,15 @@ void overmap::save_monster_groups( JsonOut &jout ) const
     // Bin groups by their fields, except positions and monsters
     std::unordered_map<mongroup, std::list<tripoint_abs_sm>, mongroup_hash, mongroup_bin_eq>
     binned_groups;
-    binned_groups.reserve( zg.size() );
-    for( const auto &pos_group : zg ) {
-        // Each group in bin adds only position
-        // so that 100 identical groups are 1 group data and 100 tripoints
-        auto &positions = binned_groups[pos_group.second];
-        positions.emplace_back( pos_group.second.abs_pos );
+    {
+        const auto guard = std::lock_guard( *groups_mutex );
+        binned_groups.reserve( zg.size() );
+        for( const auto &pos_group : zg ) {
+            // Each group in bin adds only position
+            // so that 100 identical groups are 1 group data and 100 tripoints
+            auto &positions = binned_groups[pos_group.second];
+            positions.emplace_back( pos_group.second.abs_pos );
+        }
     }
 
     for( auto &group_bin : binned_groups ) {

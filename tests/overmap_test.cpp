@@ -30,10 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <barrier>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -835,4 +837,35 @@ TEST_CASE("monster group coordinates follow the overmap format", "[overmap][hord
         CHECK(at.get_int(1) == 17);
         CHECK(at.get_int(2) == 0);
     }
+}
+
+/// A nemesis waiting across the border must arrive exactly once while another thread adds
+/// groups to the same tile. All targets are the origin so no movement roll changes the count.
+TEST_CASE("concurrent nemesis arrivals share one overmap", "[overmap][horde_position]") {
+    const auto restore = restore_on_out_of_scope(rng_get_engine());
+    auto buffer = overmapbuffer{};
+    buffer.get(point_abs_om::zero()).clear_mon_groups();
+    buffer.get(point_abs_om(-1, 0)).clear_mon_groups();
+    const auto destination = tripoint_abs_sm::zero();
+    auto group = mongroup(mongroup_id("GROUP_NEMESIS"), tripoint_abs_sm(-1, 0, 0), 1, 7);
+    group.horde = true;
+    group.horde_behaviour = "nemesis";
+    group.nemesis_target = destination;
+    auto* const crossing = buffer.create_horde(group);
+    REQUIRE(crossing != nullptr);
+    crossing->abs_pos = destination;
+
+    constexpr auto arrivals = 64;
+    auto start = std::barrier<>(2);
+    auto writer = std::jthread([&] {
+        start.arrive_and_wait();
+        for (auto i = 0; i < arrivals; ++i) { buffer.add_nemesis(tripoint_abs_omt::zero()); }
+    });
+    start.arrive_and_wait();
+    buffer.move_nemesis();
+    writer.join();
+    buffer.move_nemesis();
+    const auto found = buffer.groups_at(destination);
+    CHECK(found.size() == arrivals + 1);
+    CHECK(std::ranges::count(found, 7, &mongroup::population) == 1);
 }

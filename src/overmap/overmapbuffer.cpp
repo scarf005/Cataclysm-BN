@@ -59,6 +59,7 @@
 #include <iterator>
 #include <list>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <queue>
 #include <ranges>
@@ -140,54 +141,49 @@ void overmapbuffer::generate(const std::vector<point_abs_om>& locs) {
     }
 }
 
-void overmapbuffer::fix_mongroups(overmap& new_overmap) {
-    for (auto it = new_overmap.zg.begin(); it != new_overmap.zg.end();) {
-        auto& mg = it->second;
-        // spawn related code simply sets population to 0 when they have been
-        // transformed into spawn points on a submap, the group can then be removed
-        if (mg.empty()) {
-            new_overmap.zg.erase(it++);
-            continue;
-        }
-        const auto proj = project_remain<coords::om>(mg.abs_pos);
-        // Inside the bounds of the overmap?
-        if (proj.quotient == new_overmap.pos()) {
+void overmapbuffer::fix_mongroups(overmap& new_overmap) { transfer_groups(new_overmap, false); }
+
+void overmapbuffer::fix_nemesis(overmap& new_overmap) { transfer_groups(new_overmap, true); }
+
+void overmapbuffer::transfer_groups(overmap& source, const bool nemesis_only) {
+    const auto eligible = [nemesis_only](const mongroup& group) {
+        return !nemesis_only || group.horde_behaviour == "nemesis";
+    };
+    auto destinations = std::vector<point_abs_om>{};
+    {
+        const auto guard = std::lock_guard(*source.groups_mutex);
+        for (auto it = source.zg.begin(); it != source.zg.end();) {
+            const auto& group = it->second;
+            if (!nemesis_only && group.empty()) {
+                it = source.zg.erase(it);
+                continue;
+            }
             ++it;
-            continue;
+            if (!eligible(group)) { continue; }
+            const auto pos = project_to<coords::om>(group.abs_pos.xy());
+            if (pos == source.pos() || std::ranges::contains(destinations, pos)) { continue; }
+            destinations.push_back(pos);
+            if (nemesis_only) { break; }
         }
-        // Don't generate new overmaps, as this can be called from the
-        // overmap-generating code. One that failed to load is never saved.
-        auto* const om = get_existing(proj.quotient);
-        if (!om || om->failed_to_load()) {
-            ++it;
-            continue;
-        }
-        om->add_mon_group(mg);
-        new_overmap.zg.erase(it++);
     }
-}
 
-void overmapbuffer::fix_nemesis(overmap& new_overmap) {
-    for (auto it = new_overmap.zg.begin(); it != new_overmap.zg.end();) {
-        mongroup& mg = it->second;
-
-        if (mg.horde_behaviour != "nemesis") {
-            ++it;
-            continue;
+    for (const auto& pos : destinations) {
+        // Loading a neighbor can itself transfer groups. Keep no lock or iterator across it.
+        // Only the nemesis can generate a destination. An unreadable one is never saved.
+        auto* const target = nemesis_only ? &get(pos) : get_existing(pos);
+        if (!target) { continue; }
+        const auto guard = std::scoped_lock(*source.groups_mutex, *target->groups_mutex);
+        if (target->failed_to_load()) { continue; }
+        for (auto it = source.zg.begin(); it != source.zg.end();) {
+            const auto& group = it->second;
+            if (!eligible(group) || project_to<coords::om>(group.abs_pos.xy()) != pos) {
+                ++it;
+                continue;
+            }
+            target->add_mon_group(group);
+            it = source.zg.erase(it);
+            if (nemesis_only) { return; }
         }
-        const auto proj = project_remain<coords::om>(mg.abs_pos);
-
-        if (proj.quotient == new_overmap.pos()) {
-            ++it;
-            continue;
-        }
-
-        overmap& om = get(proj.quotient);
-        // It is never saved, so the nemesis would be lost with it.
-        if (om.failed_to_load()) { break; }
-        om.add_mon_group(mg);
-        new_overmap.zg.erase(it++);
-        break;
     }
 }
 
@@ -494,9 +490,7 @@ void overmapbuffer::signal_hordes(const tripoint_abs_sm& center, const int sig_p
 }
 
 void overmapbuffer::signal_nemesis(const tripoint_abs_sm p) {
-    for (std::pair<const point_abs_om, std::unique_ptr<overmap>>& omp : overmaps) {
-        omp.second->signal_nemesis(p);
-    }
+    for (auto* om : loaded_overmaps()) { om->signal_nemesis(p); }
 }
 
 void overmapbuffer::process_mongroups() {
@@ -527,19 +521,14 @@ void overmapbuffer::add_nemesis(const tripoint_abs_omt& p) {
 }
 
 void overmapbuffer::move_nemesis() {
-    auto overmap_ptrs = std::vector<overmap*>{};
-    overmap_ptrs.reserve(overmaps.size());
-    std::ranges::transform(
-        overmaps | std::views::values, std::back_inserter(overmap_ptrs),
-        [](const std::unique_ptr<overmap>& om) -> overmap* { return om.get(); });
+    const auto overmap_ptrs = loaded_overmaps();
     std::ranges::for_each(overmap_ptrs, [](overmap* om) { om->move_nemesis(); });
     std::ranges::for_each(overmap_ptrs, [this](overmap* om) { fix_nemesis(*om); });
 }
 
 void overmapbuffer::remove_nemesis() {
-    for (std::pair<const point_abs_om, std::unique_ptr<overmap>>& omp : overmaps) {
-        const bool nemesis_removed = omp.second->remove_nemesis();
-        if (nemesis_removed) { break; }
+    for (auto* om : loaded_overmaps()) {
+        if (om->remove_nemesis()) { break; }
     }
 }
 
@@ -547,6 +536,7 @@ auto overmapbuffer::create_horde(const mongroup& group) -> mongroup* {
     const auto proj = project_remain<coords::om>(group.abs_pos);
 
     overmap& om = get(proj.quotient);
+    const auto guard = std::lock_guard(*om.groups_mutex);
     auto copy = group;
     copy.abs_pos = group.abs_pos;
 
@@ -587,6 +577,7 @@ auto overmapbuffer::groups_at(const tripoint_abs_sm& p) -> std::vector<mongroup*
     std::tie(omp, sm_within_om) = project_remain<coords::om>(p.xy());
     if (!has(omp)) { return result; }
     overmap& om = get(omp);
+    const auto guard = std::lock_guard(*om.groups_mutex);
     auto groups_range = om.zg.equal_range(tripoint_om_sm(sm_within_om, p.z()));
     for (auto it = groups_range.first; it != groups_range.second; ++it) {
         mongroup& mg = it->second;
