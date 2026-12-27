@@ -1967,7 +1967,9 @@ void editmap::mapgen_preview( const point_abs_ms &tc, uilist &gmenu )
         gpmenu.query( false, get_option<int>( "BLINK_SPEED" ) * 3 );
 
         if( gpmenu.ret == 2 || gpmenu.ret == 3 ) {
-            tile.om->ter_set( tile.local, omt_ref );
+            const auto chosen = omt_ref;
+            tile.om->set_local( tile.local, orig_oters );
+            tile.om->ter_set( tile.local, chosen );
             restore.cancel();
         }
         if( gpmenu.ret == 0 ) {

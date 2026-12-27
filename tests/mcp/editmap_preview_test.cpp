@@ -7,16 +7,21 @@
 #include "clzones.h"
 #include "coordinates.h"
 #include "editmap.h"
+#include "engine_client/calculation.h"
+#include "game.h"
 #include "init.h"
 #include "map/map.h"
 #include "mapgen/mapgen_async.h"
+#include "overmap/overmap.h"
 #include "overmap/overmapbuffer.h"
 #include "overmap/overmapbuffer_registry.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "world.h"
 
 #include <algorithm>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -183,4 +188,33 @@ TEST_CASE("only an applied map preview leaves extras and zones", "[editmap][mapg
     publish_deferred_mapgen();
     CHECK(square.has_extra() == !expected.empty());
     CHECK(square.zones() == expected);
+}
+
+/// Applying or changing overmap terrain from a mapgen preview must update the overmap store so the
+/// world stays saveable when the chosen terrain differs from the original one.
+TEST_CASE("applied map preview updates overmap store and saves", "[editmap][overmap_store][save]") {
+    clear_all_state();
+    const auto row = GENERATE(apply, change_overmap);
+    auto square = previewed_square{};
+    const auto dim = get_map().get_bound_dimension();
+    const auto omt = get_avatar().abs_omt_pos();
+    auto& omb = get_overmapbuffer(dim);
+    omb.ter_set(omt, oter_id("forest"));
+    const auto before = omb.ter(omt);
+    square.preview({row});
+    const auto chosen = omb.ter(omt);
+    REQUIRE(chosen != before);
+
+    const auto om_local = project_remain<coords::om>(omt);
+    const auto params = nlohmann::json{
+        {"dimension", dim.str()},
+        {"overmap", {om_local.quotient.x(), om_local.quotient.y()}},
+        {"at", {om_local.remainder_tripoint.x(), om_local.remainder_tripoint.y(),
+                om_local.remainder_tripoint.z()}}};
+    const auto stored = g->get_active_world()
+                            ->request("overmaps.terrain", params)
+                            .result.at("id")
+                            .get<std::string>();
+    CHECK(stored == chosen.id().str());
+    CHECK(g->save(false));
 }
