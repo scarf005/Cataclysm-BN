@@ -145,6 +145,7 @@
 #include "game/monster_hallucination.h"
 #include "monster_plan.h"
 #include "monstergenerator.h"
+#include "morale_store.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -1083,6 +1084,7 @@ bool game::start_game()
     }
     get_active_world()->allow_saves();
     records_store::open();
+    morale_store::open();
     load_uistate( true, { &sFilter, &list_item_upvote, &list_item_downvote } );
     // A retry drops the overmaps, and with them this record of the world. Keep it as it was read,
     // without the specials of a failed try.
@@ -1717,6 +1719,8 @@ bool game::cleanup_at_end()
         // Reset NPC factions and disposition
         reset_npc_dispositions();
         auto *const world = get_active_world();
+        // This save has no document of the dead character, so the server has nothing to put the mood in.
+        morale_store::discard();
         do {
             try {
                 // Queued squares can add notes, which the server does not take while a save is open.
@@ -4307,6 +4311,7 @@ bool game::load( const save_t &name )
 
     // Now load up the master game data; factions (and more?)
     load_master();
+    morale_store::discard();
     u = avatar();
     u.recalc_hp();
     u.set_save_id( name.decoded_name() );
@@ -4395,6 +4400,7 @@ bool game::load( const save_t &name )
     // The server takes up the same files. The game still reads them itself, because the answer of the
     // server has no trace of damaged bytes, which the player must hear of.
     records_store::open();
+    morale_store::open();
     // Damage shows before the first turn.
     records::flush();
 
@@ -4632,6 +4638,7 @@ bool game::save( bool quitting )
         submap_loader.drain_lazy_loads();
         overmap_notes::write_unsaved();
         records_store::set( records::save() );
+        morale_store::open();
         world->start_save_tx();
     } catch( const std::exception &err ) {
         // Not in the block below, because a hook of the save can ask for another one.
@@ -15710,6 +15717,11 @@ auto game::travel_to_dimension( const dimension_id &dim_id,
         submap_loader.drain_lazy_loads();
         try {
             overmap_notes::write_unsaved();
+            // This save has no document of the character, and the server can only change an old one.
+            // The first save of the character hands the mood over again.
+            if( !active_world->player_file_exist( SAVE_EXTENSION ) ) {
+                morale_store::discard();
+            }
             active_world->start_save_tx();
             // All dimensions, because arriving drops the overmaps of the destination and power
             // portals change dimensions that the player is not in.

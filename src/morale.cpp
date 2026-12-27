@@ -12,6 +12,7 @@
 #include "item.h"
 #include "itype.h"
 #include "json.h"
+#include "morale_store.h"
 #include "morale_types.h"
 #include "output.h"
 #include "translations.h"
@@ -199,9 +200,13 @@ auto player_morale::disturb() -> void
 
 auto player_morale::ask( json wish ) const -> json
 {
-    wish.update( {{"id", id_}, {"changes", changes_}} );
-    auto answer = moods().step( std::move( wish ) );
-    changes_ = json::array();
+    const auto held = morale_store::is_held( *this );
+    // A change during a save belongs to the next one. Until then a read does not see it.
+    const auto waits = held && morale_store::must_wait();
+    wish["changes"] = waits ? json::array() : changes_;
+    if( !held ) { wish["id"] = id_; }
+    auto answer = held ? morale_store::step( std::move( wish ) ) : moods().step( std::move( wish ) );
+    if( !waits ) { changes_ = json::array(); }
     sent_ = true;
     level_ = answer.at( "level" );
     values_.clear();

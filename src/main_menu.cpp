@@ -23,6 +23,7 @@
 #include "map/mapbuffer.h"
 #include "utils/mapsharing.h"
 #include "messages.h"
+#include "morale_store.h"
 #include "newcharacter.h"
 #include "options.h"
 #include "output.h"
@@ -768,8 +769,9 @@ bool main_menu::new_character_tab()
     }
 
     if( !g->start_game() ) {
-        // The next try must not begin with the records of this one.
+        // The next try must not begin with the records and the morale of this one.
         records_store::discard();
+        morale_store::discard();
         return false;
     }
     cleanup.cancel();

@@ -62,6 +62,7 @@
 #include "game/save_version.h"
 #include "monster.h"
 #include "morale.h"
+#include "morale_store.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -982,7 +983,10 @@ void Character::store( JsonOut &json ) const
         json.member( "mounted_creature", g->critter_tracker->temporary_id( *mounted_creature ) );
     }
 
-    morale->store( json );
+    // The server adds its own to the save, and fails the save if it gets another one.
+    if( !morale_store::is_saved( *morale ) ) {
+        morale->store( json );
+    }
 
     // skills
     json.member( "skills" );

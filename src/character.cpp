@@ -73,6 +73,7 @@
 #include "game/mission.h"
 #include "monster.h"
 #include "morale.h"
+#include "morale_store.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
@@ -10971,21 +10972,7 @@ bool Character::has_morale_to_read() const
 
 bool Character::check_and_recover_morale()
 {
-    auto causes = morale_causes{
-        .traits = get_mutations(),
-        .perceived_pain = get_perceived_pain()
-    };
-    for( const item * const &wit : worn ) {
-        causes.worn.push_back( wit );
-    }
-    for( const auto &elem : *effects ) {
-        for( const std::pair<const bodypart_str_id, effect> &_effect_it : elem.second ) {
-            const effect &e = _effect_it.second;
-            if( !e.is_removed() ) {
-                causes.effects.push_back( { e.get_id(), e.get_intensity(), e.get_bp() } );
-            }
-        }
-    }
+    const auto causes = morale_store::causes( *this );
 
     apply_persistent_morale();
 

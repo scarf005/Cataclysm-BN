@@ -18,6 +18,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapbuffer_registry.h"
 #include "mod_manager.h"
+#include "morale_store.h"
 #include "output.h"
 #include "overmap/overmap_notes.h"
 #include "overmap/overmap_store.h"
@@ -595,6 +596,7 @@ auto world::allow_saves() -> void
 
 void world::release_player_db()
 {
+    morale_store::discard();
     request( "world.release_player", {{ "player", player_path() }} );
     // The server dropped what this character had not saved, and what it had read.
     overmap_notes::forget_changed();
@@ -611,6 +613,7 @@ auto world::rename_player( const std::string &from, const std::string &to ) -> b
     try {
         request( "world.rename_player", {{ "from", old_name }, { "to", new_name }} );
         overmap_notes::rename_character( old_name, new_name );
+        morale_store::rename( old_name, new_name );
         return true;
     } catch( const std::exception &err ) {
         popup( _( "The save file could not be renamed: %s" ), err.what() );
@@ -638,6 +641,7 @@ void world::start_save_tx()
     }
     if( opened_world == this ) {
         overmap_store::flush_all();
+        morale_store::flush();
     }
     save_number = request( "world.begin", json::object() ).result.at( "save" ).get<uint64_t>();
     save_tx_start_ts = now_in_ms();

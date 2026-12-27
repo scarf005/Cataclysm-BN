@@ -45,6 +45,7 @@
 #include "game/mission.h"
 #include "monster.h"
 #include "morale.h"
+#include "morale_store.h"
 #include "morale_types.h"
 #include "mtype.h"
 #include "npc.h"
@@ -165,6 +166,9 @@ void avatar::control_npc( npc &np )
     const auto previous_avatar_id = getID();
     npc tmp;
     std::string save_id = get_save_id();
+    // The mood stays with the body, and the server keeps only that of the avatar.
+    const auto server_has_mood = morale_store::is_held( *morale );
+    morale_store::discard();
     // move avatar character data into shadow npc
     swap_character( *shadow_npc, tmp );
     // swap target npc with shadow npc
@@ -174,6 +178,9 @@ void avatar::control_npc( npc &np )
     // move shadow npc character data into avatar
     swap_character( *shadow_npc, tmp );
     set_save_id( save_id );
+    if( server_has_mood ) {
+        morale_store::open();
+    }
     // Keep the follower list with the controller
     std::swap( follower_ids, np.follower_ids );
     // np now has the persona fields of the shadow npc. Reset its update time and dimension.
