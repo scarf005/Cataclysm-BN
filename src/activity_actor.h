@@ -84,7 +84,6 @@ class progress_counter
             total_tasks++;
         }
         void pop();
-        void purge();
         inline bool empty() const {
             return targets.empty();
         }

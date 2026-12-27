@@ -85,18 +85,6 @@ inline void progress_counter::pop()
     idx++;
 }
 
-inline void progress_counter::purge()
-{
-    if( empty() ) {
-        dbg( DL::Error ) << "task was purged out of empty progress queue";
-        return;
-    }
-    moves_left -= targets.front().moves_left;
-    moves_total -= targets.front().moves_total;
-    total_tasks--;
-    targets.pop_front();
-}
-
 inline void activity_actor::calc_all_moves( player_activity &act, Character &who )
 {
     act.speed.calc_all_moves( who );
