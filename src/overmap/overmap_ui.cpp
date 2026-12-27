@@ -50,6 +50,7 @@
 #include "overmap_place.h"
 #include "overmap_special.h"
 #include "overmap_types.h"
+#include "overmap_walk.h"
 #include "overmapbuffer.h"
 #include "player_activity.h"
 #include "regional_settings.h"
@@ -1136,11 +1137,14 @@ static auto get_overmap_path_to(const tripoint_abs_omt dest, bool driving)
     // literal "edge" case: the vehicle may be in a different OMT than the player
     const tripoint_abs_omt start_omt_pos =
         driving ? project_to<coords::omt>(player_veh->abs_sm_pos) : player_omt_pos;
-    if (dest == player_omt_pos || dest == start_omt_pos) {
-        return {};
-    } else {
-        return ACTIVE_OVERMAP_BUFFER.get_travel_path(start_omt_pos, dest, params);
+    if (dest == player_omt_pos || dest == start_omt_pos) { return {}; }
+    if (!driving) {
+        auto way = overmap_walk::ask(
+            ACTIVE_OVERMAP_BUFFER,
+            {.start = start_omt_pos, .destination = dest, .previous = player_character.omt_path});
+        if (way) { return *std::move(way); }
     }
+    return ACTIVE_OVERMAP_BUFFER.get_travel_path(start_omt_pos, dest, params);
 }
 
 auto curses_indexes(const nc_color& color) -> curses_indexes_pair {
