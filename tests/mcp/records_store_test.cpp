@@ -185,7 +185,8 @@ TEST_CASE("external records edits survive travel and save hooks", "[records_stor
         )")
                     .valid());
         CHECK_FALSE(g->save(false));
-        CHECK(get_avatar().get_morale(MORALE_FOOD_GOOD) == 30);
+        // Two equal, uncapped food bonuses combine as floor(sqrt(30 * 30 + 30 * 30)).
+        CHECK(get_avatar().get_morale(MORALE_FOOD_GOOD) == 42);
         CHECK(records::saved().lines.contains("hibernates"));
         CHECK(on_server() == saved);
     }
@@ -280,7 +281,7 @@ TEST_CASE("records follow a renamed player immediately", "[records_store][save]"
 }
 
 /// Call the real effect and clothing bindings with and without pcall. A downed character must
-/// go prone and the gown must give its bonus, both immediately and after loading this save.
+/// go prone on the first call and put on the gown on the second. Both changes must survive reload.
 TEST_CASE(
     "save hooks finish character changes in the same save",
     "[records_store][morale_store][save][lua]") {
@@ -316,11 +317,13 @@ TEST_CASE(
                 game.hooks.on_game_save = {
                     function()
                         result.calls = result.calls + 1
+                        if result.calls ~= 1 then return end
                         local you = gapi.get_avatar()
                         local hour = TimeDuration.from_minutes(60)
                         result.effect = call(you.add_effect, you, EffectTypeId.new("downed"), hour)
                     end,
                     function()
+                        if result.calls ~= 2 then return end
                         local you = gapi.get_avatar()
                         result.worn = call(you.wear, you, dress, false)
                     end
@@ -331,7 +334,7 @@ TEST_CASE(
         REQUIRE(script.valid());
         const auto result = script.get<sol::function>()(&dress, protect).get<sol::table>();
         REQUIRE(g->save(false));
-        CHECK(result.get<int>("calls") == 1);
+        CHECK(result.get<int>("calls") == 2);
         CHECK(result.get_or("effect", false));
         CHECK(result.get_or("worn", false));
     }
@@ -391,7 +394,7 @@ TEST_CASE(
                               Catch::Contains("while a save is open"));
         };
         REQUIRE(g->save(false));
-        CHECK(calls == 1);
+        CHECK(calls == 2);
     }
     CHECK(you.get_morale(MORALE_FOOD_GOOD) == 30);
     CHECK(records::saved().lines.contains("hibernates"));

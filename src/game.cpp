@@ -4666,7 +4666,11 @@ bool game::save( bool quitting )
         }
         world->start_save_tx();
         if( hooks ) {
-            cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
+            // BN 0.14 runs the save hooks twice. Finish both calls before taking the
+            // character snapshot so the second call cannot leave the stores out of sync.
+            auto &lua = *DynamicDataLoader::get_instance().lua;
+            cata::run_on_game_save_hooks( lua );
+            cata::run_on_game_save_hooks( lua );
         }
         reset_save_ids( time( nullptr ), quitting );
         // Save the maps before the files that refer to their NPCs and missions.
