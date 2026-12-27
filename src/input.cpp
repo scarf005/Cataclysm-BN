@@ -1677,37 +1677,17 @@ bool gamepad_available()
 std::optional<tripoint_bub_ms> input_context::get_coordinates( const catacurses::window
         &capture_win )
 {
-    if( protocol_engine() ) {
-        // The headless protocol engine clicks the terrain window by default, at the square it shows.
-        if( !coordinate_input_received || g == nullptr ) { return std::nullopt; }
-        const auto &capture_window = capture_win ? capture_win : g->w_terrain;
-        if( !capture_window ) { return std::nullopt; }
-        const auto view_size = point( getmaxx( capture_window ), getmaxy( capture_window ) );
-        const auto win_min = point( getbegx( capture_window ), getbegy( capture_window ) );
-        const auto win_bounds = half_open_rectangle<point>( win_min, win_min + view_size );
-        if( !win_bounds.contains( coordinate ) ) { return std::nullopt; }
-        auto view_offset = point_bub_ms{};
-        if( capture_window == g->w_terrain ) { view_offset = g->terrain_view_center(); }
-        const auto p = view_offset + ( coordinate - win_min ) - view_size / 2;
-        return tripoint_bub_ms( p, g->get_levz() );
-    }
-    if( !coordinate_input_received ) {
-        return std::nullopt;
-    }
-    const point view_size( getmaxx( capture_win ), getmaxy( capture_win ) );
-    const point win_min( getbegx( capture_win ),
-                         getbegy( capture_win ) );
-    const half_open_rectangle<point> win_bounds( win_min, win_min + view_size );
-    if( !win_bounds.contains( coordinate ) ) {
-        return std::nullopt;
-    }
-
-    point_bub_ms view_offset;
-    if( capture_win == g->w_terrain ) {
-        view_offset = g->ter_view_p.xy();
-    }
-
-    const point_bub_ms p = view_offset - ( view_size / 2 - coordinate );
+    // The headless protocol engine clicks the terrain window by default, at the square it shows.
+    if( !coordinate_input_received || g == nullptr ) { return std::nullopt; }
+    const auto &capture_window = capture_win ? capture_win : g->w_terrain;
+    if( !capture_window ) { return std::nullopt; }
+    const auto view_size = point( getmaxx( capture_window ), getmaxy( capture_window ) );
+    const auto win_min = point( getbegx( capture_window ), getbegy( capture_window ) );
+    const auto win_bounds = half_open_rectangle<point>( win_min, win_min + view_size );
+    if( !win_bounds.contains( coordinate ) ) { return std::nullopt; }
+    auto view_offset = point_bub_ms{};
+    if( capture_window == g->w_terrain ) { view_offset = g->terrain_view_center(); }
+    const auto p = view_offset + ( coordinate - win_min ) - view_size / 2;
     return tripoint_bub_ms( p, g->get_levz() );
 }
 #endif

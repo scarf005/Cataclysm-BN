@@ -23,8 +23,6 @@
 #include <vector>
 #if defined(_WIN32)
 #   include "platform_win.h"
-#else
-#   include <csignal>
 #endif
 #include "catalua.h"
 #include "color.h"
@@ -54,7 +52,6 @@
 #include "replay/replay.h"
 #include "rng.h"
 #include "type_id.h"
-#include "ui_manager.h"
 #include "path_display.h"
 #include "get_version.h"
 
@@ -124,28 +121,6 @@ int start_logger( const char *app_name )
 }
 
 #endif //__ANDROID__
-
-#if !defined(_WIN32)
-static void signal_handler( int signal )
-{
-    if( signal == SIGINT ) {
-        const int old_timeout = inp_mngr.get_timeout();
-        inp_mngr.reset_timeout();
-        auto confirmed = false;
-        // Read the answer live. After "no", the recording or playback goes on.
-        replay::paused( [&] {
-            confirmed = query_yn( _( "Really Quit?  All unsaved changes will be lost." ) );
-        } );
-        inp_mngr.set_timeout( old_timeout );
-        ui_manager::redraw_invalidated();
-        catacurses::doupdate();
-        if( !confirmed ) {
-            return;
-        }
-    }
-    exit_handler( 0 );
-}
-#endif //!defined(_WIN32)
 
 /**
  * Report fatal error in a user-friendly way
@@ -952,17 +927,6 @@ int main( int argc, char *argv[] )
     game_ui::init_ui();
 
     catacurses::curs_set( 0 ); // Invisible cursor here, because MAPBUFFER.load() is crash-prone
-
-#if !defined(_WIN32)
-    // The headless protocol engine has no player at a terminal to ask.
-    if( !protocol_engine() ) {
-        struct sigaction sigIntHandler;
-        sigIntHandler.sa_handler = signal_handler;
-        sigemptyset( &sigIntHandler.sa_mask );
-        sigIntHandler.sa_flags = 0;
-        sigaction( SIGINT, &sigIntHandler, nullptr );
-    }
-#endif
 
     prompt_select_lang_on_startup();
     replay_buffered_debugmsg_prompts();

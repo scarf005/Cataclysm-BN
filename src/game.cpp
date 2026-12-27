@@ -5085,12 +5085,7 @@ void game::draw( ui_adaptor &ui )
         }
         const auto cache_z = is_looking ? u.bub_pos().z() : ter_view_p.z();
         m.build_map_cache( cache_z );
-#if defined( CATA_SDL )
-        if( is_draw_tiles_mode() ) {
-            const auto player_map_cache_current = cache_z == u.bub_pos().z();
-            refresh_player_visibility_cache_if_needed( player_map_cache_current );
-        }
-#else
+#if !defined( CATA_SDL )
         if( m.get_cache_ref( cache_z ).visibility_cache_dirty ) {
             m.update_visibility_cache( cache_z );
         }
@@ -10820,11 +10815,6 @@ look_around_result game::look_around( bool show_window, tripoint_bub_ms &center,
     ctxt.register_action( "CONFIRM" );
     ctxt.register_action( "QUIT" );
     ctxt.register_action( "HELP_KEYBINDINGS" );
-    if( use_tiles ) {
-        ctxt.register_action( "zoom_out" );
-        ctxt.register_action( "zoom_in" );
-        ctxt.register_action( "debug_tileset" );
-    }
 
     const int old_levz = get_levz();
 
@@ -16799,70 +16789,24 @@ void game::display_toggle_overlay( const action_id action )
 
 void game::display_scent()
 {
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_SCENT );
-    } else {
-        int div;
-        bool got_value = query_int( div, _( "Set the Scent Map sensitivity to (0 to cancel)?" ) );
-        if( !got_value || div < 1 ) {
-            add_msg( _( "Never mind." ) );
-            return;
-        }
-        shared_ptr_fast<game::draw_callback_t> scent_cb = make_shared_fast<game::draw_callback_t>( [&]() {
-            scent.draw( w_terrain, div * 2, u.bub_pos() + u.view_offset );
-        } );
-        g->add_draw_callback( scent_cb );
-
-        ui_manager::redraw();
-        inp_mngr.wait_for_any_key();
+    int div;
+    bool got_value = query_int( div, _( "Set the Scent Map sensitivity to (0 to cancel)?" ) );
+    if( !got_value || div < 1 ) {
+        add_msg( _( "Never mind." ) );
+        return;
     }
+    shared_ptr_fast<game::draw_callback_t> scent_cb = make_shared_fast<game::draw_callback_t>( [&]() {
+        scent.draw( w_terrain, div * 2, u.bub_pos() + u.view_offset );
+    } );
+    g->add_draw_callback( scent_cb );
+
+    ui_manager::redraw();
+    inp_mngr.wait_for_any_key();
 }
 
-void game::display_temperature()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_TEMPERATURE );
-    }
-}
-
-void game::display_vehicle_ai()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_VEHICLE_AI );
-    }
-}
-
-void game::display_visibility()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_VISIBILITY );
-        if( display_overlay_state( ACTION_DISPLAY_VISIBILITY ) ) {
-            std::vector<tripoint_bub_ms> locations;
-            uilist creature_menu;
-            int num_creatures = 0;
-            creature_menu.addentry( num_creatures++, true, MENU_AUTOASSIGN, "%s", _( "You" ) );
-            locations.emplace_back( g->u.bub_pos() ); // add player first.
-            for( const Creature &critter : g->all_creatures() ) {
-                if( critter.is_player() ) {
-                    continue;
-                }
-                creature_menu.addentry( num_creatures++, true, MENU_AUTOASSIGN, critter.disp_name() );
-                locations.emplace_back( critter.bub_pos() );
-            }
-
-            pointmenu_cb callback( locations );
-            creature_menu.callback = &callback;
-            creature_menu.w_y_setup = 0;
-            creature_menu.query();
-            if( creature_menu.ret >= 0 && static_cast<size_t>( creature_menu.ret ) < locations.size() ) {
-                Creature *creature = critter_at<Creature>( locations[creature_menu.ret] );
-                displaying_visibility_creature = creature;
-            }
-        } else {
-            displaying_visibility_creature = nullptr;
-        }
-    }
-}
+void game::display_temperature() {}
+void game::display_vehicle_ai() {}
+void game::display_visibility() {}
 
 void game::toggle_debug_hour_timer()
 {
@@ -16892,73 +16836,13 @@ void game::debug_hour_timer::print_time()
     }
 }
 
-void game::display_lighting()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_LIGHTING );
-        if( !g->display_overlay_state( ACTION_DISPLAY_LIGHTING ) ) {
-            return;
-        }
-        uilist lighting_menu;
-        std::vector<std::string> lighting_menu_strings{
-            "Global lighting conditions"
-        };
-
-        int count = 0;
-        for( const auto &menu_str : lighting_menu_strings ) {
-            lighting_menu.addentry( count++, true, MENU_AUTOASSIGN, "%s", menu_str );
-        }
-
-        lighting_menu.w_y_setup = 0;
-        lighting_menu.query();
-        if( ( lighting_menu.ret >= 0 ) &&
-            ( static_cast<size_t>( lighting_menu.ret ) < lighting_menu_strings.size() ) ) {
-            g->displaying_lighting_condition = lighting_menu.ret;
-        }
-    }
-}
-
-void game::display_radiation()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_RADIATION );
-    }
-}
-
-void game::display_transparency()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_TRANSPARENCY );
-    }
-}
-
-void game::display_outside()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_OUTSIDE );
-    }
-}
-
-void game::display_sound_absorption()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_SOUND_ABSORPTION );
-    }
-}
-
-void game::display_sound_walls()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_SOUND_WALLS );
-    }
-}
-
-void game::display_tiles_no_vfx()
-{
-    if( use_tiles ) {
-        display_toggle_overlay( ACTION_DISPLAY_TILES_NO_VFX );
-    }
-}
+void game::display_lighting() {}
+void game::display_radiation() {}
+void game::display_transparency() {}
+void game::display_outside() {}
+void game::display_sound_absorption() {}
+void game::display_sound_walls() {}
+void game::display_tiles_no_vfx() {}
 
 void game::init_autosave()
 {

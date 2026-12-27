@@ -6492,9 +6492,6 @@ auto map::get_visibility(const lit_level ll, const visibility_variables& cache) 
 }
 
 void map::draw(const catacurses::window& w, const tripoint_bub_ms& center) {
-    // We only need to draw anything if we're not in tiles mode.
-    if (is_draw_tiles_mode()) { return; }
-
     g->reset_light_level();
 
     // The protocol engine remembers what map perception acquires and never what a frame shows.
@@ -6582,42 +6579,10 @@ void map::draw(const catacurses::window& w, const tripoint_bub_ms& center) {
             draw_from_above(w, tripoint_bub_ms(p.xy(), p.z() - 1), tile_below, params);
         }
     }
-
-    if (protocol_engine()) { return; }
-
-    // Memorize off-screen tiles
-    half_open_rectangle<point_bub_ms> display(offs.xy(), offs.xy() + point_rel_ms(wnd_w, wnd_h));
-    drawsq_params mm_params = drawsq_params().memorize(true).output(false);
-    for (int y = 0; y < draw_lc.cache_y; y++) {
-        for (int x = 0; x < draw_lc.cache_x; x++) {
-            const tripoint_bub_ms p(x, y, center.z());
-            if (display.contains(p.xy())) {
-                // Have been memorized during display loop
-                continue;
-            }
-
-            const lit_level lighting = visibility_cache[draw_lc.idx(p.x(), p.y())];
-            const visibility_type vis = get_visibility(lighting, cache);
-
-            if (vis != VIS_CLEAR) { continue; }
-
-            const maptile curr_maptile = maptile_at_internal(tripoint_bub_ms(p));
-            mm_params.low_light(lighting == lit_level::LOW)
-                .bright_light(lighting == lit_level::BRIGHT);
-
-            draw_maptile(w, p, curr_maptile, mm_params);
-        }
-    }
 }
 
 void map::drawsq(
     const catacurses::window& w, const tripoint_bub_ms& p, const drawsq_params& params) const {
-    // If we are in tiles mode, the only thing we want to potentially draw is a highlight
-    if (is_draw_tiles_mode()) {
-        if (params.highlight()) { g->draw_highlight(p); }
-        return;
-    }
-
     if (!inbounds(p)) { return; }
 
     const auto view_center = params.center();

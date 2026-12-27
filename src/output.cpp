@@ -1,7 +1,6 @@
 #include "output.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/engine_client_presentation.h"
-#include "engine_client/protocol_engine.h"
 #include "game_client/client_memory.h"
 
 #include <algorithm>
@@ -2090,21 +2089,10 @@ std::string format_volume( const units::volume &volume, int width, bool *out_tru
     }
 }
 
-// In non-SDL mode, width/height is just what's specified in the menu
-// We need to override these for Windows console resizing
 #   if !defined(_WIN32)
-int get_terminal_width()
-{
-    if( protocol_engine() ) { return game_client::memory::screen_size().x; }
-    int width = get_option<int>( "TERMINAL_X" );
-    return width < FULL_SCREEN_WIDTH ? FULL_SCREEN_WIDTH : width;
-}
+int get_terminal_width() { return game_client::memory::screen_size().x; }
 
-int get_terminal_height()
-{
-    if( protocol_engine() ) { return game_client::memory::screen_size().y; }
-    return get_option<int>( "TERMINAL_Y" );
-}
+int get_terminal_height() { return game_client::memory::screen_size().y; }
 #   endif
 
 bool is_draw_tiles_mode()

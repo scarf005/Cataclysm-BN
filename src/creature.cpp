@@ -2466,10 +2466,6 @@ void Creature::draw( const catacurses::window &w, const point_bub_ms &origin, bo
 void Creature::draw( const catacurses::window &w, const tripoint_bub_ms &origin,
                      bool inverted ) const
 {
-    if( is_draw_tiles_mode() ) {
-        return;
-    }
-
     point draw( -origin.xy().raw() + point( getmaxx( w ) / 2 + bub_pos().x(),
                                             getmaxy( w ) / 2 + bub_pos().y() ) );
     if( inverted ) {
