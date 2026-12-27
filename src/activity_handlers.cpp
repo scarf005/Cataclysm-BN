@@ -3,7 +3,6 @@
 #include "item/book_scanning.h"
 
 #include <algorithm>
-#include <climits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -12,8 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "action.h"
-#include "action_time_scale.h"
 #include "advanced_inv.h"
 #include "armor_layers.h"
 #include "avatar.h"
@@ -24,9 +21,6 @@
 #include "clzones.h"
 #include "color.h"
 #include "coordinates.h"
-#include "craft_command.h"
-#include "crafting.h"
-#include "craft/crafting_quality.h"
 #include "creature.h"
 #include "debug.h"
 #include "catalua/catalua_coord.h"
@@ -45,13 +39,11 @@
 #include "handle_liquid.h"
 #include "iexamine.h"
 #include "int_id.h"
-#include "inventory.h"
 #include "item.h"
 #include "itype.h"
 #include "math/line.h"
 #include "magic/magic.h"
 #include "magic/spell_targeting.h"
-#include "map/field_type.h"
 #include "map/map.h"
 #include "overmap/overmap_walk.h"
 #include "map/mapdata.h"
@@ -61,19 +53,15 @@
 #include "mtype.h"
 #include "npc.h"
 #include "output.h"
-#include "overmap/omdata.h"
-#include "overmap/overmapbuffer.h"
 #include "player.h"
 #include "player_activity.h"
 #include "math/point.h"
 #include "ranged.h"
-#include "recipe.h"
 #include "ret_val.h"
 #include "rng.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
 #include "utils/string_id.h"
-#include "utils/string_utils.h"
 #include "translations.h"
 #include "type_id.h"
 #include "ui.h"
@@ -83,39 +71,14 @@
 #include "vehicle/vehicle_part.h"
 #include "vehicle/vpart_position.h"
 
-static const activity_id ACT_ADV_INVENTORY( "ACT_ADV_INVENTORY" );
-static const activity_id ACT_ARMOR_LAYERS( "ACT_ARMOR_LAYERS" );
 static const activity_id ACT_ATM( "ACT_ATM" );
 static const activity_id ACT_CONSUME_DRINK_MENU( "ACT_CONSUME_DRINK_MENU" );
 static const activity_id ACT_CONSUME_FOOD_MENU( "ACT_CONSUME_FOOD_MENU" );
 static const activity_id ACT_CONSUME_MEDS_MENU( "ACT_CONSUME_MEDS_MENU" );
-static const activity_id ACT_CRAFT( "ACT_CRAFT" );
-static constexpr auto craft_is_long_idx = 0;
-static constexpr auto craft_bench_type_idx = 1;
-static constexpr auto craft_tools_mult_percent_idx = 2;
-static constexpr auto craft_tools_mult_next_refresh_idx = 3;
 static const activity_id ACT_EAT_MENU( "ACT_EAT_MENU" );
-static const activity_id ACT_FERTILIZE_PLOT( "ACT_FERTILIZE_PLOT" );
-static const activity_id ACT_FETCH_REQUIRED( "ACT_FETCH_REQUIRED" );
-static const activity_id ACT_FILL_LIQUID( "ACT_FILL_LIQUID" );
-static const activity_id ACT_MOVE_LOOT( "ACT_MOVE_LOOT" );
-static const activity_id ACT_MULTIPLE_BUTCHER( "ACT_MULTIPLE_BUTCHER" );
-static const activity_id ACT_MULTIPLE_DISSECT( "ACT_MULTIPLE_DISSECT" );
-static const activity_id ACT_MULTIPLE_CHOP_PLANKS( "ACT_MULTIPLE_CHOP_PLANKS" );
-static const activity_id ACT_MULTIPLE_CHOP_TREES( "ACT_MULTIPLE_CHOP_TREES" );
-static const activity_id ACT_MULTIPLE_CONSTRUCTION( "ACT_MULTIPLE_CONSTRUCTION" );
-static const activity_id ACT_MULTIPLE_MINE( "ACT_MULTIPLE_MINE" );
-static const activity_id ACT_MULTIPLE_FARM( "ACT_MULTIPLE_FARM" );
-static const activity_id ACT_MULTIPLE_FISH( "ACT_MULTIPLE_FISH" );
 static const activity_id ACT_REPAIR_ITEM( "ACT_REPAIR_ITEM" );
-static const activity_id ACT_SPELLCASTING( "ACT_SPELLCASTING" );
-static const activity_id ACT_TIDY_UP( "ACT_TIDY_UP" );
 static const activity_id ACT_TRAVELLING( "ACT_TRAVELLING" );
-static const activity_id ACT_VEHICLE( "ACT_VEHICLE" );
-static const activity_id ACT_VEHICLE_DECONSTRUCTION( "ACT_VEHICLE_DECONSTRUCTION" );
-static const activity_id ACT_VEHICLE_REPAIR( "ACT_VEHICLE_REPAIR" );
 static const activity_id ACT_TRAIN_SKILL( "ACT_TRAIN_SKILL" );
-static const activity_id ACT_WEAR( "ACT_WEAR" );
 
 static const itype_id itype_battery( "battery" );
 
@@ -123,47 +86,58 @@ static const zone_type_id zone_type_FARM_PLOT( "FARM_PLOT" );
 
 using namespace activity_handlers;
 
+namespace
+{
+
+auto multi_activity_do_turn( player_activity *act, player *p ) -> void
+{
+    generic_multi_activity_handler( *act, *p );
+}
+
+/// Keep the consumption menu open between turns.
+auto eat_menu_finish( player_activity *, player * ) -> void {}
+
+} // namespace
+
 const std::map< activity_id, std::function<void( player_activity *, player * )> >
 activity_handlers::do_turn_functions = {
     { activity_id( "ACT_SCAN_BOOK" ), scan_book_do_turn },
-    { ACT_CRAFT, craft_do_turn },
-    { ACT_FILL_LIQUID, fill_liquid_do_turn },
-    { ACT_WEAR, wear_do_turn },
-    { ACT_MULTIPLE_FISH, multiple_fish_do_turn },
-    { ACT_MULTIPLE_CONSTRUCTION, multiple_construction_do_turn },
-    { ACT_MULTIPLE_MINE, multiple_mine_do_turn },
-    { ACT_MULTIPLE_BUTCHER, multiple_butcher_do_turn },
-    { ACT_MULTIPLE_DISSECT, multiple_butcher_do_turn },
-    { ACT_MULTIPLE_FARM, multiple_farm_do_turn },
-    { ACT_FETCH_REQUIRED, fetch_do_turn },
-    { ACT_EAT_MENU, eat_menu_do_turn },
-    { ACT_VEHICLE_DECONSTRUCTION, vehicle_deconstruction_do_turn },
-    { ACT_VEHICLE_REPAIR, vehicle_repair_do_turn },
-    { ACT_MULTIPLE_CHOP_TREES, chop_trees_do_turn },
-    { ACT_CONSUME_FOOD_MENU, consume_food_menu_do_turn },
-    { ACT_CONSUME_DRINK_MENU, consume_drink_menu_do_turn },
-    { ACT_CONSUME_MEDS_MENU, consume_meds_menu_do_turn },
-    { ACT_MOVE_LOOT, move_loot_do_turn },
-    { ACT_ADV_INVENTORY, adv_inventory_do_turn },
-    { ACT_ARMOR_LAYERS, armor_layers_do_turn },
+    { activity_id( "ACT_FILL_LIQUID" ), fill_liquid_do_turn },
+    { activity_id( "ACT_WEAR" ), []( auto * act, auto * p ) { activity_on_turn_wear( *act, *p ); } },
+    { activity_id( "ACT_MULTIPLE_FISH" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_CONSTRUCTION" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_MINE" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_BUTCHER" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_DISSECT" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_FARM" ), multi_activity_do_turn },
+    { activity_id( "ACT_FETCH_REQUIRED" ), multi_activity_do_turn },
+    { ACT_EAT_MENU, []( auto *, auto * ) { avatar_action::eat( g->u ); } },
+    { activity_id( "ACT_VEHICLE_DECONSTRUCTION" ), multi_activity_do_turn },
+    { activity_id( "ACT_VEHICLE_REPAIR" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_CHOP_TREES" ), multi_activity_do_turn },
+    { ACT_CONSUME_FOOD_MENU, []( auto *, auto * ) { avatar_action::eat( g->u, game_menus::inv::consume_food( g->u ) ); } },
+    { ACT_CONSUME_DRINK_MENU, []( auto *, auto * ) { avatar_action::eat( g->u, game_menus::inv::consume_drink( g->u ) ); } },
+    { ACT_CONSUME_MEDS_MENU, []( auto *, auto * ) { avatar_action::eat( g->u, game_menus::inv::consume_meds( g->u ) ); } },
+    { activity_id( "ACT_MOVE_LOOT" ), []( auto * act, auto * p ) { activity_on_turn_move_loot( *act, *p ); } },
+    { activity_id( "ACT_ADV_INVENTORY" ), adv_inventory_do_turn },
+    { activity_id( "ACT_ARMOR_LAYERS" ), armor_layers_do_turn },
     { ACT_ATM, atm_do_turn },
-    { ACT_TRAVELLING, travel_do_turn }, // unsure bout this one lol
-    { ACT_TIDY_UP, tidy_up_do_turn },
-    { ACT_TIDY_UP, tidy_up_do_turn },
-    { ACT_MULTIPLE_CHOP_PLANKS, multiple_chop_planks_do_turn },
-    { ACT_FERTILIZE_PLOT, fertilize_plot_do_turn },
+    { ACT_TRAVELLING, travel_do_turn },
+    { activity_id( "ACT_TIDY_UP" ), multi_activity_do_turn },
+    { activity_id( "ACT_MULTIPLE_CHOP_PLANKS" ), multi_activity_do_turn },
+    { activity_id( "ACT_FERTILIZE_PLOT" ), fertilize_plot_do_turn },
 };
 
 const std::map< activity_id, std::function<void( player_activity *, player * )> >
 activity_handlers::finish_functions = {
     { activity_id( "ACT_SCAN_BOOK" ), scan_book_finish },
-    { ACT_VEHICLE, vehicle_finish },
+    { activity_id( "ACT_VEHICLE" ), vehicle_finish },
     { ACT_ATM, atm_finish },
     { ACT_EAT_MENU, eat_menu_finish },
     { ACT_CONSUME_FOOD_MENU, eat_menu_finish },
     { ACT_CONSUME_DRINK_MENU, eat_menu_finish },
     { ACT_CONSUME_MEDS_MENU, eat_menu_finish },
-    { ACT_SPELLCASTING, spellcasting_finish },
+    { activity_id( "ACT_SPELLCASTING" ), spellcasting_finish },
 };
 
 bool activity_handlers::resume_for_multi_activities( player &p )
@@ -561,37 +535,6 @@ void patch_activity_for_furniture( player_activity &activity,
 } // namespace repair_activity_hack
 } // namespace activity_handlers
 
-void activity_handlers::wear_do_turn( player_activity *act, player *p )
-{
-    activity_on_turn_wear( *act, *p );
-}
-
-// This activity opens the menu (it's not meant to queue consumption of items)
-void activity_handlers::eat_menu_do_turn( player_activity *, player * )
-{
-    avatar_action::eat( g->u );
-}
-
-void activity_handlers::consume_food_menu_do_turn( player_activity *, player * )
-{
-    avatar_action::eat( g->u, game_menus::inv::consume_food( g->u ) );
-}
-
-void activity_handlers::consume_drink_menu_do_turn( player_activity *, player * )
-{
-    avatar_action::eat( g->u, game_menus::inv::consume_drink( g->u ) );
-}
-
-void activity_handlers::consume_meds_menu_do_turn( player_activity *, player * )
-{
-    avatar_action::eat( g->u, game_menus::inv::consume_meds( g->u ) );
-}
-
-void activity_handlers::move_loot_do_turn( player_activity *act, player *p )
-{
-    activity_on_turn_move_loot( *act, *p );
-}
-
 void activity_handlers::adv_inventory_do_turn( player_activity *, player *p )
 {
     p->cancel_activity();
@@ -603,11 +546,11 @@ void activity_handlers::travel_do_turn( player_activity *act, player *p )
     if( !p->omt_path.empty() ) {
         tripoint_abs_ms waypoint;
         if( const auto step = overmap_walk::advance_travel( {
-                .position = p->abs_pos(),
-                .route = p->omt_path,
-                .interrupted = false,
-                .leg_done = true,
-            } ) ) {
+        .position = p->abs_pos(),
+            .route = p->omt_path,
+            .interrupted = false,
+            .leg_done = true,
+        } ) ) {
             if( step->arrived || !step->target ) {
                 p->add_msg_if_player( m_info, _( "You have reached your destination." ) );
                 act->set_to_null();
@@ -669,166 +612,6 @@ void activity_handlers::atm_do_turn( player_activity *, player *p )
     cata::run_lua_examine( "atm", *p, p->bub_pos() );
 }
 
-void activity_handlers::tidy_up_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_fish_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_construction_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_mine_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_chop_planks_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_butcher_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::vehicle_deconstruction_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::vehicle_repair_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::chop_trees_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::multiple_farm_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::fetch_do_turn( player_activity *act, player *p )
-{
-    generic_multi_activity_handler( *act, *p );
-}
-
-void activity_handlers::craft_do_turn( player_activity *act, player *p )
-{
-    item *craft = &*act->targets.front();
-
-    // item_location::get_item() will return nullptr if the item is lost
-    if( !craft ) {
-        p->add_msg_player_or_npc(
-            _( "You no longer have the in progress craft in your possession.  "
-               "You stop crafting.  "
-               "Reactivate the in progress craft to continue crafting." ),
-            _( "<npcname> no longer has the in progress craft in their possession.  "
-               "<npcname> stops crafting." ) );
-        p->cancel_activity();
-        return;
-    }
-
-    if( !craft->is_craft() ) {
-        debugmsg( "ACT_CRAFT target '%s' is not a craft.  Aborting ACT_CRAFT.", craft->tname() );
-        p->cancel_activity();
-        return;
-    }
-
-    const recipe &rec = craft->get_making();
-    const auto bench_pos = act->coords.front();
-    // Ugly
-    bench_type bench_t = bench_type( act->values[craft_bench_type_idx] );
-
-    while( act->values.size() <= craft_tools_mult_next_refresh_idx ) {
-        act->values.push_back( 0 );
-    }
-
-    const auto now_turn = to_turn<int>( calendar::turn );
-    if( now_turn >= act->values[craft_tools_mult_next_refresh_idx] ) {
-        const auto tools_mult = crafting_tools_speed_multiplier( *p, rec );
-        act->values[craft_tools_mult_percent_idx] = std::round( tools_mult * 100.0f );
-        act->values[craft_tools_mult_next_refresh_idx] = INT_MAX;
-    }
-
-    const auto tools_mult_cached = static_cast<float>( act->values[craft_tools_mult_percent_idx] ) /
-                                   100.0f;
-    const float crafting_speed = crafting_speed_multiplier( *p, *craft, bench_location{ bench_t, act->coords.front() },
-                                 tools_mult_cached );
-    const int assistants = p->available_assistant_count( craft->get_making() );
-    const bool is_long = act->values[craft_is_long_idx];
-
-    if( crafting_speed <= 0.0f ) {
-        p->add_msg_player_or_npc( m_bad,
-                                  _( "You cannot continue crafting." ),
-                                  _( "<npcname> cannot continue crafting." ) );
-        p->cancel_activity();
-        return;
-    }
-
-    // item_counter represents the percent progress relative to the base batch time
-    // stored precise to 5 decimal places ( e.g. 67.32 percent would be stored as 6'732'000 )
-    const int old_counter = craft->get_counter();
-
-    // Base moves for batch size with no speed modifier or assistants
-    // Must ensure >= 1 so we don't divide by 0;
-    const double base_total_moves = std::max( 1, rec.batch_time( craft->charges, 1.0f, 0 ) );
-    // Current expected total moves, includes crafting speed modifiers and assistants
-    const double cur_total_moves = std::max( 1, rec.batch_time( craft->charges, crafting_speed,
-                                   assistants ) );
-    // Delta progress in moves adjusted for current crafting speed
-    const double delta_progress = action_time_scale::activity_progress_from_actor_moves( *p ) *
-                                  base_total_moves / cur_total_moves;
-    // Current progress in moves
-    const double current_progress = old_counter * base_total_moves / 10'000'000.0 + delta_progress;
-    // Current progress as a percent of base_total_moves to 2 decimal places
-    const auto new_counter_f = current_progress / base_total_moves * 10'000'000.0;
-    // This is to ensure we don't over count skill steps
-    const auto new_counter = static_cast<int>( std::min( std::round( new_counter_f ), 10'000'000.0 ) );
-    auto five_percent_steps = new_counter / 500'000 - old_counter / 500'000;
-    craft->set_counter( new_counter );
-
-    p->set_moves( 0 );
-
-    if( five_percent_steps > 0 ) {
-        p->craft_skill_gain( *craft, five_percent_steps );
-    }
-
-    // if item_counter has reached 100% or more
-    if( craft->get_counter() >= 10'000'000 ) {
-        //TODO!: CHEEKY check
-        item *craft_copy = craft;
-        p->cancel_activity();
-        complete_craft( *p, *craft_copy );
-        act->targets.front()->detach();
-        if( is_long ) {
-            if( p->making_would_work( p->lastrecipe, craft_copy->charges ) ) {
-                p->last_craft->execute( abs_to_bub( bench_pos ) );
-            }
-        }
-    } else if( craft->get_counter() >= craft->get_next_failure_point() ) {
-        bool destroy = craft->handle_craft_failure( *p );
-        // If the craft needs to be destroyed, do it and stop crafting.
-        if( destroy ) {
-            p->add_msg_player_or_npc( _( "There is nothing left of the %s to craft from." ),
-                                      _( "There is nothing left of the %s <npcname> was crafting." ), craft->tname() );
-            act->targets.front()->detach();
-            p->cancel_activity();
-        }
-    }
-}
-
 void activity_handlers::atm_finish( player_activity *act, player * )
 {
     // ATM sets index to 0 to indicate it's finished.
@@ -837,55 +620,30 @@ void activity_handlers::atm_finish( player_activity *act, player * )
     }
 }
 
-void activity_handlers::eat_menu_finish( player_activity *, player * )
+namespace
 {
-    // Only exists to keep the eat activity alive between turns
-    return;
+
+template<typename Point>
+auto sorted_tiles( const Point &origin,
+                   const std::unordered_set<Point> &tiles ) -> std::vector<Point>
+{
+    auto result = std::vector<Point>( tiles.begin(), tiles.end() );
+    std::ranges::sort( result, {}, [&]( const auto & tile ) { return rl_dist( origin, tile ); } );
+    return result;
 }
 
-std::vector<tripoint_bub_ms> get_sorted_tiles_by_distance( const tripoint_bub_ms &coord,
-        const std::unordered_set<tripoint_bub_ms> &tiles )
+} // namespace
+
+auto get_sorted_tiles_by_distance( const tripoint_bub_ms &coord,
+                                   const std::unordered_set<tripoint_bub_ms> &tiles ) -> std::vector<tripoint_bub_ms>
 {
-    const auto cmp = [coord]( tripoint_bub_ms a, tripoint_bub_ms b ) {
-        const int da = rl_dist( coord, a );
-        const int db = rl_dist( coord, b );
-
-        return da < db;
-    };
-
-    std::vector<tripoint_bub_ms> sorted( tiles.begin(), tiles.end() );
-    std::ranges::sort( sorted, cmp );
-
-    return sorted;
+    return sorted_tiles( coord, tiles );
 }
 
-std::vector<tripoint_abs_ms> get_sorted_tiles_by_distance( const tripoint_abs_ms &coord,
-        const std::unordered_set<tripoint_abs_ms> &tiles )
+auto get_sorted_tiles_by_distance( const tripoint_abs_ms &coord,
+                                   const std::unordered_set<tripoint_abs_ms> &tiles ) -> std::vector<tripoint_abs_ms>
 {
-    const auto cmp = [coord]( tripoint_abs_ms a, tripoint_abs_ms b ) {
-        const int da = rl_dist( coord, a );
-        const int db = rl_dist( coord, b );
-
-        return da < db;
-    };
-
-    std::vector<tripoint_abs_ms> sorted( tiles.begin(), tiles.end() );
-    std::ranges::sort( sorted, cmp );
-
-    return sorted;
-}
-
-template<typename fn>
-static void cleanup_tiles( std::unordered_set<tripoint_abs_ms> &tiles, fn &cleanup )
-{
-    auto it = tiles.begin();
-    while( it != tiles.end() ) {
-        auto current = it++;
-
-        if( cleanup( abs_to_bub( *current ) ) ) {
-            tiles.erase( current );
-        }
-    }
+    return sorted_tiles( coord, tiles );
 }
 
 static void perform_zone_activity_turn( player *p,
@@ -899,7 +657,7 @@ static void perform_zone_activity_turn( player *p,
     const auto abspos = p->abs_pos();
     std::unordered_set<tripoint_abs_ms> unsorted_tiles = mgr.get_near( ztype, abspos );
 
-    cleanup_tiles( unsorted_tiles, tile_filter );
+    std::erase_if( unsorted_tiles, [&]( const auto & tile ) { return tile_filter( abs_to_bub( tile ) ); } );
 
     // sort remaining tiles by distance
     const std::vector<tripoint_abs_ms> &tiles = get_sorted_tiles_by_distance( abspos, unsorted_tiles );

@@ -140,29 +140,11 @@ namespace activity_handlers
 
 bool resume_for_multi_activities( player &p );
 /** activity_do_turn functions: */
-void craft_do_turn( player_activity *act, player *p );
 void fill_liquid_do_turn( player_activity *act, player *p );
-void multiple_chop_planks_do_turn( player_activity *act, player *p );
-void wear_do_turn( player_activity *act, player *p );
-void eat_menu_do_turn( player_activity *act, player *p );
-void consume_food_menu_do_turn( player_activity *act, player *p );
-void consume_drink_menu_do_turn( player_activity *act, player *p );
-void consume_meds_menu_do_turn( player_activity *act, player *p );
-void multiple_farm_do_turn( player_activity *act, player *p );
-void multiple_fish_do_turn( player_activity *act, player *p );
-void multiple_construction_do_turn( player_activity *act, player *p );
-void multiple_mine_do_turn( player_activity *act, player *p );
-void multiple_butcher_do_turn( player_activity *act, player *p );
-void vehicle_deconstruction_do_turn( player_activity *act, player *p );
-void vehicle_repair_do_turn( player_activity *act, player *p );
-void chop_trees_do_turn( player_activity *act, player *p );
-void fetch_do_turn( player_activity *act, player *p );
-void move_loot_do_turn( player_activity *act, player *p );
 void travel_do_turn( player_activity *act, player *p );
 void adv_inventory_do_turn( player_activity *act, player *p );
 void armor_layers_do_turn( player_activity *act, player *p );
 void atm_do_turn( player_activity *act, player *p );
-void tidy_up_do_turn( player_activity *act, player *p );
 void fertilize_plot_do_turn( player_activity *act, player *p );
 
 // defined in activity_handlers.cpp
@@ -172,7 +154,6 @@ do_turn_functions;
 /** activity_finish functions: */
 void vehicle_finish( player_activity *act, player *p );
 void atm_finish( player_activity *act, player *p );
-void eat_menu_finish( player_activity *act, player *p );
 void spellcasting_finish( player_activity *act, player *p );
 
 
