@@ -29,6 +29,7 @@
 #include "utils/memory_stream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <iterator>
@@ -51,6 +52,8 @@ using nlohmann::json;
 auto opened_world = static_cast<const world *>( nullptr );
 /// Its number. Every request repeats it, so that a late one cannot reach the next world.
 auto opened_number = uint64_t {0};
+/// Monotonic across every world::open() in this process, including after fork() + reopen().
+auto opened_epoch = std::atomic<std::uint64_t> {0};
 
 /// The server can have another current folder than this program.
 auto whole_path( const std::string &path ) -> std::string
@@ -556,6 +559,7 @@ auto world::open( const bool again ) const -> uint64_t
     const auto opened = ask_silently( "world.open", {{ "folder", path_parameter( info->folder_path() ) }} );
     const auto number = opened.result.at( "world" ).get<uint64_t>();
     opened_number = number;
+    opened_epoch.fetch_add( 1, std::memory_order_acq_rel );
     if( saves_allowed ) {
         ask_silently( "world.loaded", {{ "world", number }} );
     }
@@ -563,6 +567,7 @@ auto world::open( const bool again ) const -> uint64_t
     lock.unlock();
     // The server starts again at the last save.
     overmap_notes::forget_changed();
+    overmap_store::forget_world();
     tell_news( opened.result );
     return number;
 }
@@ -617,7 +622,7 @@ auto overmap_store::session() -> std::optional<std::uint64_t>
         g->has_gametype() || !has_server() || !calculation::can_ask() ) {
         return std::nullopt;
     }
-    return opened_number;
+    return opened_epoch.load( std::memory_order_acquire );
 }
 
 void world::start_save_tx()

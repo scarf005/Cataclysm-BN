@@ -229,6 +229,24 @@ TEST_CASE("embedded monster groups save after the map shifts", "[overmap][overma
     const auto& om = buffer.get(pos);
     REQUIRE_FALSE(om.failed_to_load());
     save(om);
+    get_avatar().setpos(get_avatar().bub_pos() + point_rel_ms(SEEX, 0));
     get_map().shift(point_rel_sm(1, 0));
+    save(om);
+}
+
+/// Reopening the world without clearing loaded overmaps (as forked test processes do) must
+/// re-register the overmap with the fresh server before the next edit or save.
+TEST_CASE("overmap store re-registers after world reopen", "[overmap][overmap_store][save]") {
+    const auto fixture = format_world(save_format::V2_COMPRESSED_SQLITE3);
+    const auto pos = point_abs_om(7, -3);
+    const auto tile = tripoint_om_omt(12, 13, 0);
+    auto& buffer = get_primary_overmapbuffer();
+    auto& om = buffer.get(pos);
+    REQUIRE_FALSE(om.failed_to_load());
+    auto& world = *g->get_active_world();
+    world.reopen();
+    world.allow_saves();
+    om.ter_set(tile, oter_id("forest"));
+    CHECK(terrain(pos, tile) == "forest");
     save(om);
 }

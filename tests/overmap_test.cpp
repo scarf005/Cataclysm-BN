@@ -21,6 +21,7 @@
 #include "overmap/omdata.h"
 #include "overmap/overmap_place.h"
 #include "overmap/overmap_special.h"
+#include "overmap/overmap_store.h"
 #include "overmap/overmap_types.h"
 #include "regional_settings.h"
 #include "rng.h"
@@ -42,6 +43,7 @@ namespace {
 
 /// Field on the ground, rock below, and no roads or cities.
 auto make_bare(overmap& om) -> void {
+    const auto batch = overmap_store::tile_batch(om);
     const auto box = tripoint_range<
         tripoint_om_omt>({0, 0, -OVERMAP_DEPTH}, {OMAPX - 1, OMAPY - 1, OVERMAP_HEIGHT});
     for (const auto& p : box) {

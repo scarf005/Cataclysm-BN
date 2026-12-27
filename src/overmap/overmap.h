@@ -393,7 +393,7 @@ private:
     friend class editmap;
     /// Only the world buffer can register a successfully populated overmap.
     bool store_eligible = false;
-    std::optional<std::uint64_t> store_session;
+    mutable std::optional<std::uint64_t> store_session;
     mutable bool store_registered = false;
     mutable bool groups_dirty = false;
     mutable std::vector<std::pair<tripoint_om_omt, oter_id>> pending_tiles;

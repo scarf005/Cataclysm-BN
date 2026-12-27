@@ -982,12 +982,16 @@ void overmap::ter_set(const tripoint_om_omt& p, const oter_id& id) {
         return;
     }
 
-    if (prepare_store()) {
+    auto& cell = layer[p.z() + OVERMAP_DEPTH].terrain[p.x()][p.y()];
+    if (cell == id) { return; }
+    if (overmap_store::batching()) {
+        if (store_session) { pending_tiles.emplace_back(p, id); }
+    } else if (prepare_store()) {
         overmap_store::set(*this, {p, id});
     } else if (store_session) {
         pending_tiles.emplace_back(p, id);
     }
-    set_local(p, id);
+    cell = id;
 }
 
 auto overmap::set_local(const tripoint_om_omt& p, const oter_id& id) -> void {

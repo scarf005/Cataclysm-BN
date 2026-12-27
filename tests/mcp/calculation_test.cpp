@@ -182,12 +182,22 @@ private:
             }
             const auto request = json::parse(line);
             line.clear();
-            // Every overmap that opens asks for its notes, and the game shows land by itself. The
-            // scripts are about other requests.
+            if (request.contains("bytes")) {
+                auto left = request.at("bytes").get<size_t>();
+                while (left > 0 && wait_for(peer, stop)) {
+                    auto sink = std::array<char, 4096>{};
+                    const auto got = recv(peer, sink.data(), std::min(sink.size(), left), 0);
+                    if (got <= 0) { return; }
+                    left -= static_cast<size_t>(got);
+                }
+            }
+            const auto method = request.at("method").get<std::string>();
+            // Every overmap that opens asks for its notes and registers with the store, and the
+            // game shows land by itself. The scripts are about other requests.
             const auto reply =
-                request.at("method") == "exp.calc.hello"
+                method == "exp.calc.hello"
                     ? line_of(request, {{"result", {{"version", 1}}}})
-                : request.at("method") == "notes.read"
+                : method == "notes.read"
                     ? line_of(request,
                               {{"result",
                                 {{"levels", no_notes},
@@ -195,8 +205,10 @@ private:
                                  {"explored", no_marks},
                                  {"visible", no_marks},
                                  {"path", no_marks}}}})
-                : request.at("method") == "notes.discover"
+                : method == "notes.discover"
                     ? on_discover(request)
+                : method.starts_with("overmaps.")
+                    ? line_of(request, {{"result", json::object()}})
                     : answer(request, tell);
             if (reply.empty()) { return; }
             tell(reply);
@@ -1002,6 +1014,15 @@ TEST_CASE("two threads do not make the same square", "[calculation][mapgen]") {
     auto requests = std::atomic<int>{0};
     auto is_asked = std::promise<void>{};
     open_world();
+    auto& buffer = MAPBUFFER;
+    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
+    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
+    const auto old_terrain = overmaps.ter(omt);
+    const auto cleanup = on_out_of_scope([&] {
+        buffer.unload_omt(omt, false);
+        overmaps.ter_set(omt, old_terrain);
+    });
+    overmaps.ter_set(omt, oter_id("test_random_map"));
     const auto server = scripted_server([&](const json& request) {
         if (is_for_world(request)) { return line_of(request, no_overmap); }
         if (++requests == 1) {
@@ -1018,15 +1039,6 @@ TEST_CASE("two threads do not make the same square", "[calculation][mapgen]") {
             {"submaps", json::array({part, part, part, part})}};
         return line_of(request, {{"result", {{"squares", json::array({made})}}}});
     });
-    auto& buffer = MAPBUFFER;
-    auto& overmaps = get_overmapbuffer(buffer.get_dimension_id());
-    const auto omt = project_to<coords::omt>(get_avatar().abs_pos()) + tripoint_rel_omt(50, 58, 0);
-    const auto old_terrain = overmaps.ter(omt);
-    const auto cleanup = on_out_of_scope([&] {
-        buffer.unload_omt(omt, false);
-        overmaps.ter_set(omt, old_terrain);
-    });
-    overmaps.ter_set(omt, oter_id("test_random_map"));
     mapgen_server::use(no_findings);
     // The scripted server talks to one thread at a time, so this one has to end, unlike a worker.
     auto worker = std::async(std::launch::async, [&] {
