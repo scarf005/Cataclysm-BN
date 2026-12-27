@@ -1,28 +1,18 @@
 #include "monattack.h"
 
-#include "avatar.h"
 #include "game/bodypart.h"
 #include "calendar.h"
 #include "character.h"
 #include "creature.h"
 #include "game/damage.h"
-#include "debug.h"
-#include "flag.h"
 #include "game.h"
-#include "item.h"
-#include "itype.h"
 #include "math/line.h"
 #include "map/map.h"
 #include "map/mapdata.h"
-#include "map/utils/map_functions.h"
-#include "item/material.h"
-#include "messages.h"
 #include "mondefense.h"
 #include "monster.h"
 #include "monstergenerator.h"
 #include "mtype.h"
-#include "npc.h"
-#include "output.h"
 #include "player.h"
 #include "rng.h"
 #include "translations.h"
@@ -31,12 +21,9 @@
 #include <algorithm>
 #include <cmath>
 
-static const activity_id ACT_RELOAD( "ACT_RELOAD" );
-
 static const efftype_id effect_downed( "downed" );
 static const efftype_id effect_monster_disarmed( "monster_disarmed" );
 
-static const skill_id skill_melee( "melee" );
 static const skill_id skill_unarmed( "unarmed" );
 
 auto mattack::is_disarmed( const monster &z ) -> bool
@@ -87,78 +74,7 @@ auto mattack::pull_metal_weapon_success_chance( const int base_success, const in
 
 bool mattack::pull_metal_weapon( monster *z )
 {
-    ////////////////////////////////////////////////////////////////////////////////////////////////
-    // Constants and Configuration
-
-    // max distance that "pull_metal_weapon" can be applied to the target.
-    constexpr auto max_distance = 12;
-
-    // attack movement costs
-    constexpr int att_cost_pull = 150;
-
-    // minimum str to resist "pull_metal_weapon"
-    constexpr int min_str = 4;
-
-    Creature *target = z->attack_target();
-    if( target == nullptr ) {
-        return false;
-    }
-
-    // Can't see/reach target, no attack
-    if( !z->sees( *target ) || !map_funcs::physical_clear_path( {
-    .m = g->m,
-    .from = z->bub_pos(),
-        .to = target->bub_pos(),
-        .range = max_distance,
-        .cost_min = 1,
-        .cost_max = 100,
-    } ) ) {
-        return false;
-    }
-    player *foe = dynamic_cast< player * >( target );
-    if( foe != nullptr ) {
-        const item &weapon = foe->primary_weapon();
-        // Wielded steel or iron items except for built-in things like bionic claws or monomolecular blade
-        if( !weapon.has_flag( flag_NO_UNWIELD ) &&
-            ( weapon.made_of( material_id( "iron" ) ) ||
-              weapon.made_of( material_id( "hardsteel" ) ) ||
-              weapon.made_of( material_id( "steel" ) ) ||
-              weapon.made_of( material_id( "budget_steel" ) ) ) ) {
-            int wp_skill = foe->get_skill_level( skill_melee );
-            // It takes a while
-            z->moves -= att_cost_pull;
-            int success = 100;
-            ///\EFFECT_STR increases resistance to pull_metal_weapon special attack
-            if( foe->str_cur > min_str ) {
-                ///\EFFECT_MELEE increases resistance to pull_metal_weapon special attack
-                success = std::max( 100 - ( 6 * ( foe->str_cur - 6 ) ) - ( 6 * wp_skill ), 0 );
-            }
-            success = pull_metal_weapon_success_chance( success,
-                      rl_dist( z->bub_pos(), target->bub_pos() ) );
-            auto m_type = foe == &g->u ? m_bad : m_neutral;
-            if( rng( 1, 100 ) <= success ) {
-                target->add_msg_player_or_npc( m_type, _( "%s is pulled away from your hands!" ),
-                                               _( "%s is pulled away from <npcname>'s hands!" ), weapon.tname() );
-                z->add_item( foe->remove_primary_weapon() );
-                if( foe->has_activity( ACT_RELOAD ) ) {
-                    foe->cancel_activity();
-                }
-                if( target->is_avatar() ) {
-                    popup( _( "%s is pulled away from your hands!" ), weapon.tname() );
-                } else if( target->is_npc() && target->as_npc()->is_following() ) {
-                    popup( _( "%1$s is pulled away from %2$s's hands!" ),
-                           weapon.tname(),
-                           target->as_npc()->get_name() );
-                }
-            } else {
-                target->add_msg_player_or_npc( m_type,
-                                               _( "The %s unsuccessfully attempts to pull your weapon away." ),
-                                               _( "The %s unsuccessfully attempts to pull <npcname>'s weapon away." ), z->name() );
-            }
-        }
-    }
-
-    return true;
+    return MonsterGenerator::generator().run_attack( "PULL_METAL_WEAPON", *z );
 }
 
 void mattack::smash_specific( monster *z, Creature *target )

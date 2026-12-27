@@ -18,7 +18,6 @@
 #include "map/legacy_pathfinding.h"
 #include "mattack_actors.h"
 #include "mattack_common.h" // IWYU pragma: associated
-#include "monattack.h"
 #include "mondeath.h"
 #include "mondefense.h"
 #include "game/monfaction.h"
@@ -275,7 +274,6 @@ MonsterGenerator::MonsterGenerator()
     mon_templates.insert( mtype() );
     mon_species.insert( species_type() );
     init_phases();
-    init_attack();
     init_defense();
 }
 
@@ -290,9 +288,6 @@ void MonsterGenerator::reset()
     hallucination_monsters.clear();
 
     attack_map.clear();
-    // Hardcode attacks need to be re-added here
-    // TODO: Move initialization from constructor to init()
-    init_attack();
 }
 
 static int calc_bash_skill( const mtype &t )
@@ -467,11 +462,6 @@ void MonsterGenerator::init_phases()
     phase_map["LIQUID"] = LIQUID;
     phase_map["GAS"] = GAS;
     phase_map["PLASMA"] = PLASMA;
-}
-
-void MonsterGenerator::init_attack()
-{
-    add_hardcoded_attack( "PULL_METAL_WEAPON", mattack::pull_metal_weapon );
 }
 
 void MonsterGenerator::init_defense()
@@ -1137,11 +1127,6 @@ class mattack_hardcoded_wrapper : public mattack_actor
 
 mtype_special_attack::mtype_special_attack( const mattack_id &id, const mon_action_attack f )
     : mtype_special_attack( std::make_unique<mattack_hardcoded_wrapper>( id, f ) ) {}
-
-void MonsterGenerator::add_hardcoded_attack( const std::string &type, const mon_action_attack f )
-{
-    add_attack( mtype_special_attack( type, f ) );
-}
 
 void MonsterGenerator::add_attack( std::unique_ptr<mattack_actor> ptr )
 {

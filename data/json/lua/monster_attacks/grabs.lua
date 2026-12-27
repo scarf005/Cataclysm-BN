@@ -20,6 +20,52 @@ local attacks = {}
 ---@type table<string, MonsterAttackWhen>
 local when = {}
 
+---@param weapon Item
+local function magnetic(weapon)
+  if weapon:has_flag(JsonFlagId.new("NO_UNWIELD")) then return false end
+  for _, id in ipairs({ "iron", "hardsteel", "steel", "budget_steel" }) do
+    if weapon:is_made_of(MaterialTypeId.new(id)) then return true end
+  end
+  return false
+end
+
+---A clear shot spends the cooldown. Only pulling a magnetic weapon costs moves.
+when.PULL_METAL_WEAPON = { has_target = true }
+---@param params MonsterAttackParams
+function attacks.PULL_METAL_WEAPON(params)
+  local monster = params.monster
+  local target = monster:attack_target()
+  if not target or not monster:sees(target) then return false end
+  if not gapi.get_map():physical_clear_path({ from = monster:get_pos_ms(), to = target:get_pos_ms(), range = 12 }) then return false end
+  local foe = target:as_character()
+  local weapon = foe and foe:get_weapon()
+  if not foe or not weapon or not magnetic(weapon) then return true end
+  monster:mod_moves(-150)
+  local base = 100
+  if foe.str_cur > 4 then base = math.max(0, 100 - 6 * (foe.str_cur - 6 + foe:get_skill_level(SkillId.new("melee")))) end
+  local kind = foe:is_avatar() and MsgType.bad or MsgType.neutral
+  if gapi.rng(1, 100) > Monster.metal_pull_chance(base, monster:tiles_to(foe)) then
+    foe:add_msg({
+      type = kind,
+      player = fill(locale.gettext("The %s unsuccessfully attempts to pull your weapon away."), monster:name(1)),
+      npc = fill(locale.gettext("The %s unsuccessfully attempts to pull <npcname>'s weapon away."), monster:name(1)),
+    })
+    return true
+  end
+  local name = weapon:full_name()
+  local text = fill(locale.gettext("%s is pulled away from your hands!"), name)
+  foe:add_msg({ type = kind, player = text, npc = fill(locale.gettext("%s is pulled away from <npcname>'s hands!"), name) })
+  monster:take_weapon(foe)
+  if foe:has_activity(ActivityTypeId.new("ACT_RELOAD")) then foe:cancel_activity() end
+  local npc = foe:as_npc()
+  if foe:is_avatar() then
+    gapi.popup(text)
+  elseif npc and npc:is_following() then
+    gapi.popup(fill(locale.gettext("%1$s is pulled away from %2$s's hands!"), name, npc:get_name()))
+  end
+  return true
+end
+
 ---Marks the monster and the target as holding each other, on top of any other grab.
 ---@param opts { target: Creature, strength: integer }
 function Monster:hold(opts)

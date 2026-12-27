@@ -298,6 +298,15 @@ auto cata::detail::reg_monster_attacks(sol::usertype<Creature>& ut) -> void {
 }
 
 auto cata::detail::reg_monster_attacks(sol::usertype<map>& ut) -> void {
+    DOC("Whether the way is clear, including floors and vehicle windows.");
+    DOC_PARAMS("opts: { from: TripointBubMs, to: TripointBubMs, range: integer }");
+    luna::set_fx(ut, "physical_clear_path", [](const map& here, const sol::table& opts) {
+        return map_funcs::physical_clear_path(
+            {.m = here,
+             .from = opts.get<tripoint_bub_ms>("from"),
+             .to = opts.get<tripoint_bub_ms>("to"),
+             .range = opts.get<int>("range")});
+    });
     DOC("The tiles of a straight line, without its start, which avoids what blocks the sight if one can.");
     luna::set_fx(
         ut, "find_clear_path",
@@ -392,6 +401,13 @@ auto cata::detail::reg_monster_attacks(sol::usertype<map>& ut) -> void {
 }
 
 auto cata::detail::reg_monster_attacks(sol::usertype<monster>& ut) -> void {
+    DOC("Chance in percent that a magnetic pull succeeds at this distance.");
+    DOC_PARAMS("base: integer", "distance: integer");
+    luna::set_fx(ut, "metal_pull_chance", &mattack::pull_metal_weapon_success_chance);
+    DOC("Takes the weapon out of the target's hand and keeps it.");
+    luna::set_fx(ut, "take_weapon", [](monster& mon, Character& target) {
+        if (!target.primary_weapon().is_null()) { mon.add_item(target.remove_primary_weapon()); }
+    });
     DOC("Throws or spits something. Options: `target`, the tile it aims at, `damage`, `range` in tiles, `dispersion` in minutes of arc, `speed` in m/s, which makes it harder to dodge, and `effects`, a list of ammo effect ids. Returns a table with `pos`, where it ended, the `damage` it dealt, `missed_by` from 0 for a perfect hit to 1 for a miss, and `hit`, the creature that stopped it.");
     DOC_PARAMS(
         "opts: { target: TripointBubMs, damage: DamageInstance, range: integer, dispersion: number, speed: integer, effects: string[]? }");

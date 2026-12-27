@@ -22,7 +22,6 @@ struct dealt_projectile_attack;
 template <typename T> class string_id;
 template<typename T> class generic_factory;
 
-using mon_action_attack = bool ( * )( monster * );
 using mon_action_defend = void ( * )( monster &, Creature *, dealt_projectile_attack const * );
 
 struct species_type {
@@ -83,10 +82,8 @@ class MonsterGenerator
 
         // Init functions
         void init_phases();
-        void init_attack();
         void init_defense();
 
-        void add_hardcoded_attack( const std::string &type, mon_action_attack f );
         void add_attack( const mtype_special_attack &wrapper );
 
         /** Gets an actor object without saving it anywhere */
