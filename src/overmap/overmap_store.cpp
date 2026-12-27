@@ -1,21 +1,36 @@
 #include "overmap_store.h" // IWYU pragma: associated
 
+#include "action_time_scale.h"
+#include "cached_options.h"
 #include "debug.h"
 #include "engine_client/calculation.h"
 #include "game.h"
+#include "game/save_version.h"
+#include "horde_rules.h"
 #include "json.h"
+#include "map/map.h"
+#include "mongroup.h"
+#include "monster.h"
+#include "mtype.h"
+#include "options.h"
 #include "overmap.h"
 #include "overmapbuffer.h"
 #include "overmapbuffer_registry.h"
+#include "rng.h"
 #include "world.h"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <ranges>
+#include <set>
 #include <sstream>
+#include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace overmap_store {
@@ -34,6 +49,10 @@ auto key(const overmap& om) -> json {
 auto update(const tile& edit) -> json {
     const auto& [p, id] = edit;
     return {{"at", {p.x(), p.y(), p.z()}}, {"id", id.id().str()}};
+}
+
+auto saved_groups(const overmap& om) -> std::string {
+    return g->get_active_world()->request("overmaps.groups", key(om)).result.at("groups").dump();
 }
 } // namespace
 
@@ -62,9 +81,8 @@ auto set_batch(const overmap& om, std::span<const tile> edits) -> void {
 }
 
 auto decay(const overmap& om) -> std::string {
-    auto& world = *g->get_active_world();
-    world.request("overmaps.decay", key(om));
-    return world.request("overmaps.groups", key(om)).result.at("groups").dump();
+    g->get_active_world()->request("overmaps.decay", key(om));
+    return saved_groups(om);
 }
 
 auto flush_all() -> void {
@@ -107,9 +125,406 @@ auto finish_save() -> void {
     }
 }
 
+/// The members of an overmap that a horde request reads and replaces.
+struct group_access {
+    static auto lock(const overmap& om) -> std::unique_lock<std::recursive_mutex> {
+        return std::unique_lock(*om.groups_mutex);
+    }
+    static auto groups(const overmap& om) -> const std::multimap<tripoint_om_sm, mongroup>& {
+        return om.zg;
+    }
+    static auto is_dirty(const overmap& om) -> bool { return om.groups_dirty; }
+    static auto refresh(overmap& om) -> void {
+        auto bins = std::istringstream(saved_groups(om));
+        auto input = JsonIn(bins);
+        om.replace_groups(input);
+        om.groups_dirty = false;
+    }
+};
+
+namespace {
+
+auto is_nemesis(const mongroup& group) -> bool { return group.horde_behaviour == "nemesis"; }
+auto is_ordinary_horde(const mongroup& group) -> bool { return group.horde && !is_nemesis(group); }
+
+auto written(const auto& value) -> json {
+    auto stream = std::ostringstream{};
+    auto out = JsonOut(stream);
+    value.serialize(out);
+    return json::parse(stream.view());
+}
+
+auto position(const tripoint_abs_sm& p) -> json { return {p.x(), p.y(), p.z()}; }
+auto position(const json& p) -> tripoint_abs_sm {
+    return tripoint_abs_sm(p.at(0).get<int>(), p.at(1).get<int>(), p.at(2).get<int>());
+}
+
+/// Overmaps in one horde request. Their groups stay locked from the flush until the answer is
+/// applied, so that a group which another thread adds in between is not lost.
+class group_batch {
+public:
+    explicit group_batch(
+        const std::vector<overmap*>& taking_part, const std::vector<overmap*>& receiving = {})
+        : taking_part_(taking_part),
+          maps_(taking_part) {
+        maps_.insert(maps_.end(), receiving.begin(), receiving.end());
+        // One order for all batches. Transfers back off while they wait for a second lock.
+        std::ranges::sort(maps_, {}, [](const overmap* om) { return om->pos().raw(); });
+        const auto repeated = std::ranges::unique(maps_);
+        maps_.erase(repeated.begin(), repeated.end());
+        for (const auto* const om : maps_) { locks_.push_back(group_access::lock(*om)); }
+        std::erase_if(taking_part_, [](const overmap* om) { return om->failed_to_load(); });
+    }
+
+    /// Returns false if the server does not own one of them.
+    auto flush() const -> bool {
+        return std::ranges::all_of(maps_, [](const overmap* om) {
+            return om->failed_to_load() || om->flush_store();
+        });
+    }
+
+    auto is_dirty() const -> bool {
+        return std::ranges::any_of(maps_, [](const overmap* om) {
+            return group_access::is_dirty(*om);
+        });
+    }
+
+    auto for_each_group(const auto& visit) const -> void {
+        for (const auto* const om : taking_part_) {
+            for (const auto& [at, group] : group_access::groups(*om)) { visit(group); }
+        }
+    }
+
+    auto has_group(const auto& wanted) const -> bool {
+        return std::ranges::any_of(taking_part_, [&](const overmap* om) {
+            return std::ranges::any_of(group_access::groups(*om) | std::views::values, wanted);
+        });
+    }
+
+    auto taking_part() const -> const std::vector<overmap*>& { return taking_part_; }
+
+    auto params() const -> json {
+        auto result = json{{"overmaps", json::array()}};
+        for (const auto* const om : taking_part_) {
+            result["dimension"] = om->get_dimension_id().str();
+            result["overmaps"].push_back({om->pos().x(), om->pos().y()});
+        }
+        return result;
+    }
+
+    auto unreadable() const -> json {
+        auto result = json::array();
+        for (const auto* const om : maps_) {
+            if (om->failed_to_load()) { result.push_back({om->pos().x(), om->pos().y()}); }
+        }
+        return result;
+    }
+
+    auto refresh(const json& answer) const -> void {
+        for (const auto& at : answer.at("changed")) {
+            const auto pos = point_abs_om(at.at(0).get<int>(), at.at(1).get<int>());
+            const auto found = std::ranges::find(maps_, pos, [](const overmap* om) {
+                return om->pos();
+            });
+            if (found == maps_.end()) {
+                // open_destinations() loads every saved overmap that can receive a group.
+                DebugLog(DL::Error, DC::Map)
+                    << "The server moved a group to overmap " << pos.to_string()
+                    << ", which the engine has not loaded.";
+                continue;
+            }
+            group_access::refresh(**found);
+        }
+    }
+
+private:
+    std::vector<overmap*> taking_part_;
+    std::vector<overmap*> maps_;
+    std::vector<std::unique_lock<std::recursive_mutex>> locks_;
+};
+
+auto ask(const std::string& method, const json& params) -> json {
+    return g->get_active_world()->request("overmaps." + method, params).result;
+}
+
+/// Overmap edits wait while a save is open.
+auto can_ask() -> bool { return session() && !g->get_active_world()->is_save_tx_active(); }
+
+struct departures {
+    const std::vector<overmap*>& maps;
+    /// How far a group can walk in this step. Nothing for one that is not handed over.
+    std::function<auto(const mongroup&)->std::optional<int>> reach;
+};
+/// Load the saved overmaps that a group could reach in this step, as the engine finds out only so
+/// whether one is readable. This also keeps a group from arriving on land that is loaded later from
+/// an older save. Holds no lock while it loads, because a loaded overmap hands over groups itself.
+auto open_destinations(overmapbuffer& buffer, const departures& from) -> std::vector<overmap*> {
+    auto positions = std::set<point_abs_om>{};
+    for (const auto* const om : from.maps) {
+        const auto guard = group_access::lock(*om);
+        for (const auto& [at, group] : group_access::groups(*om)) {
+            const auto reach = from.reach(group);
+            if (!reach || group.empty()) { continue; }
+            const auto step = *reach;
+            for (const auto& corner :
+                 {point(-step, -step), point(step, -step), point(-step, step), point(step, step)}) {
+                const auto pos = project_to<coords::om>(group.abs_pos.xy() + corner);
+                if (pos != om->pos()) { positions.insert(pos); }
+            }
+        }
+    }
+    auto found = std::vector<overmap*>{};
+    for (const auto& pos : positions) {
+        if (auto* const om = buffer.get_existing(pos)) { found.push_back(om); }
+    }
+    return found;
+}
+
+/// The speeds of the hordes that roll for a step.
+class horde_speeds {
+public:
+    auto add(const mongroup& group) -> void {
+        if (!group.horde) { return; }
+        for (const auto& member : group.monsters) {
+            speeds_["members"][member.type->id.str()] = std::max(0, member.type->speed);
+        }
+        auto& groups = speeds_["groups"];
+        if (!group.monsters.empty() || groups.contains(group.type.str())) { return; }
+        // A group type without monsters has no mean, and never moves.
+        const auto speed = group.avg_speed();
+        groups[group.type.str()] = std::isfinite(speed) ? std::max(0.0f, speed) : 0.0f;
+    }
+    auto value() const -> const json& { return speeds_; }
+
+private:
+    json speeds_ =
+        {{"groups", json::object()},
+         {"members", json::object()},
+         {"scale", action_time_scale::scaled_overmap_horde_speed(1.0)}};
+};
+
+/// The stored monsters that can join a horde. The answer names them by their index.
+class stray_list {
+public:
+    explicit stray_list(const std::vector<overmap*>& maps) {
+        if (!get_option<bool>("WANDER_SPAWNS")) { return; }
+        for (auto* const om : maps) {
+            for (auto it = om->monster_map->begin(); it != om->monster_map->end(); ++it) {
+                if (it->first.z() != 0 || !horde_rules::may_join(it->second)) { continue; }
+                auto record = written(it->second);
+                // The record leaves out an attraction that was not drawn yet.
+                const auto attraction = record.value("horde_attraction", 0);
+                if (attraction == MHA_NEVER) { continue; }
+                records_.push_back(
+                    {{"at", position(project_combine(om->pos(), it->first))},
+                     {"attraction", attraction},
+                     {"outdoors", get_map().is_outside(it->second.bub_pos())},
+                     {"monster", std::move(record)}});
+                strays_.push_back({.om = om, .it = it});
+            }
+        }
+    }
+
+    auto records() const -> const json& { return records_; }
+
+    auto apply(const json& answer) const -> void {
+        for (const auto& drawn : answer.at("attraction")) {
+            strays_.at(drawn.at(0).get<size_t>())
+                .it->second.set_horde_attraction(
+                    static_cast<monster_horde_attraction>(drawn.at(1).get<int>()));
+        }
+        for (const auto& index : answer.at("joined")) {
+            const auto& stray = strays_.at(index.get<size_t>());
+            stray.om->monster_map->erase(stray.it);
+        }
+    }
+
+private:
+    struct stray {
+        overmap* om;
+        std::unordered_multimap<tripoint_om_sm, monster>::iterator it;
+    };
+    json records_ = json::array();
+    std::vector<stray> strays_;
+};
+
+/// One run of a script, kept because the request can need a second answer to the same question.
+struct script_run {
+    json due;
+    mongroup group;
+    json decision;
+    bool used = false;
+};
+
+auto run_script(json due) -> script_run {
+    auto group = mongroup();
+    {
+        const auto reading = scoped_save_version(savegame_version);
+        auto text = std::istringstream(due.at("group").dump());
+        auto input = JsonIn(text);
+        group.deserialize(input);
+    }
+    group.abs_pos = position(due.at("at"));
+    const auto choice = horde_rules::run_script(group);
+    // The position is not a member of the saved group.
+    group.abs_pos = tripoint_abs_sm::zero();
+    auto decision = json{{"group", written(group)}};
+    if (choice.target) { decision["target"] = position(*choice.target); }
+    if (choice.interest) { decision["interest"] = *choice.interest; }
+    return {.due = std::move(due), .group = std::move(group), .decision = std::move(decision)};
+}
+
+} // namespace
+
+auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps) -> bool {
+    if (!can_ask()) { return false; }
+    const auto batch = group_batch(
+        maps,
+        open_destinations(buffer, {.maps = maps, .reach = [](const mongroup& group) {
+                                       return std::optional(is_ordinary_horde(group) ? 1 : 0);
+                                   }}));
+    if (batch.taking_part().empty()) { return true; }
+    if (!batch.flush()) { return false; }
+
+    auto runs = std::vector<script_run>{};
+    auto strays = std::optional<stray_list>{};
+    auto params = batch.params();
+    params["unreadable"] = batch.unreadable();
+    params["seed"] = rng_bits();
+    params["circle_distances"] = trigdist;
+    const auto describe = [&] {
+        auto speeds = horde_speeds{};
+        auto behaviours = std::set<std::string>{"city", "roam"};
+        batch.for_each_group([&](const mongroup& group) {
+            speeds.add(group);
+            if (is_ordinary_horde(group)) { behaviours.insert(group.horde_behaviour); }
+        });
+        for (const auto& run : runs) { speeds.add(run.group); }
+        std::erase_if(behaviours, std::not_fn(horde_rules::has_script));
+        params["speeds"] = speeds.value();
+        params["scripted"] = behaviours;
+        strays.emplace(batch.taking_part());
+        params["strays"] = strays->records();
+    };
+    describe();
+
+    auto answer = ask("advance_hordes", params);
+    while (answer.contains("undecided")) {
+        auto decisions = json::object();
+        auto has_run = false;
+        for (auto& run : runs) { run.used = false; }
+        for (auto& due : answer.at("undecided")) {
+            const auto key = due.at("key").get<std::string>();
+            due.erase("key");
+            auto run = std::ranges::find_if(runs, [&](const script_run& old) {
+                return !old.used && old.due == due;
+            });
+            if (run == runs.end()) {
+                has_run = true;
+                runs.push_back(run_script(std::move(due)));
+                run = std::prev(runs.end());
+            }
+            run->used = true;
+            decisions[key] = run->decision;
+        }
+        const auto edited = batch.is_dirty();
+        if (edited && !batch.flush()) {
+            throw std::runtime_error("the server lost the overmaps while a horde script ran");
+        }
+        if (has_run) { describe(); }
+        // A script can also add or change other groups. The keys count groups, so ask for new ones.
+        if (edited) {
+            params.erase("decisions");
+        } else {
+            params["decisions"] = std::move(decisions);
+        }
+        answer = ask("advance_hordes", params);
+    }
+    strays->apply(answer);
+    batch.refresh(answer);
+    return true;
+}
+
+auto advance_nemesis(overmapbuffer& buffer) -> bool {
+    if (!can_ask()) { return false; }
+    auto seed = std::optional<unsigned int>{};
+    while (true) {
+        open_destinations(
+            buffer,
+            {.maps = buffer.loaded_overmaps(), .reach = [](const mongroup& group) {
+                 return is_nemesis(group) ? std::optional(1) : std::nullopt;
+             }});
+        auto answer = json{};
+        {
+            const auto batch = group_batch(buffer.loaded_overmaps());
+            if (!batch.has_group(is_nemesis)) { return true; }
+            if (!batch.flush()) { return false; }
+            if (!seed) { seed = rng_bits(); }
+            auto speeds = horde_speeds{};
+            batch.for_each_group([&](const mongroup& group) {
+                if (is_nemesis(group)) { speeds.add(group); }
+            });
+            auto params = batch.params();
+            params["unreadable"] = batch.unreadable();
+            params["seed"] = *seed;
+            params["speeds"] = speeds.value();
+            answer = ask("advance_nemesis", params);
+            if (!answer.contains("needs")) {
+                batch.refresh(answer);
+                return true;
+            }
+        }
+        // Nothing has moved yet. Make the land without a lock and repeat the same rolls.
+        const auto& needs = answer.at("needs");
+        buffer.get(point_abs_om(needs.at(0).get<int>(), needs.at(1).get<int>()));
+    }
+}
+
+namespace {
+/// A request that changes groups in place.
+struct change {
+    std::string method;
+    json params = json::object();
+};
+auto change_groups(const group_batch& batch, const change& wanted) -> bool {
+    if (!batch.flush()) { return false; }
+    auto params = batch.params();
+    params.update(wanted.params);
+    batch.refresh(ask(wanted.method, params));
+    return true;
+}
+} // namespace
+
+auto signal_hordes(const std::vector<overmap*>& maps, const signal& heard) -> bool {
+    if (!can_ask()) { return false; }
+    const auto batch = group_batch(maps);
+    if (!batch.has_group(is_ordinary_horde)) { return true; }
+    return change_groups(
+        batch,
+        {.method = "hear",
+         .params =
+             {{"at", position(heard.at)},
+              {"power", heard.power},
+              {"seed", rng_bits()},
+              {"circle_distances", trigdist}}});
+}
+
+auto track_nemesis(const std::vector<overmap*>& maps, const tripoint_abs_sm& at) -> bool {
+    if (!can_ask()) { return false; }
+    const auto batch = group_batch(maps);
+    return !batch.has_group(is_nemesis)
+        || change_groups(batch, {.method = "track_nemesis", .params = {{"at", position(at)}}});
+}
+
+auto drop_nemesis(const std::vector<overmap*>& maps) -> bool {
+    if (!can_ask()) { return false; }
+    const auto batch = group_batch(maps);
+    return !batch.has_group(is_nemesis) || change_groups(batch, {.method = "drop_nemesis"});
+}
+
 auto batching() -> bool { return tile_batch_depth > 0; }
 
-tile_batch::tile_batch(overmap& om) : target(&om) {
+tile_batch::tile_batch(overmap& om): target(&om) {
     if (tile_batch_depth == 0) { om.flush_store(); }
     ++tile_batch_depth;
 }
@@ -137,8 +552,7 @@ auto overmap::register_store(const bool saved) const -> void {
 
 auto overmap::prepare_store() const -> bool {
     const auto active = overmap_store::session();
-    if (!store_session || load_failed || !active
-        || g->get_active_world()->is_save_tx_active()) {
+    if (!store_session || load_failed || !active || g->get_active_world()->is_save_tx_active()) {
         return false;
     }
     if (store_session != active) {
@@ -163,8 +577,9 @@ auto overmap::flush_store() const -> bool {
     const auto guard = std::lock_guard(*groups_mutex);
     // Groups with individual monsters serialize relative to the current map origin and fill
     // missing cooldowns on load, so sync them whenever present.
-    const auto has_monsters = std::ranges::any_of(
-        zg, [](const auto& entry) { return !entry.second.monsters.empty(); });
+    const auto has_monsters = std::ranges::any_of(zg, [](const auto& entry) {
+        return !entry.second.monsters.empty();
+    });
     if (!groups_dirty && !has_monsters) { return true; }
     auto params = overmap_store::key(*this);
     auto& world = *g->get_active_world();

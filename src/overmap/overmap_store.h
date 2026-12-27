@@ -9,8 +9,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 class overmap;
+class overmapbuffer;
 
 namespace overmap_store {
 
@@ -32,6 +34,20 @@ auto discard(const dimension_id& dim) -> void;
 auto forget_world() -> void;
 /// Drop dimensions unloaded during the transaction once the server accepts changes again.
 auto finish_save() -> void;
+
+/// Let the server move, signal or drop hordes on these overmaps. Pointers to their groups end.
+/// Each returns false and changes nothing if the server does not own all of them or a save is open.
+/// The caller then applies the rule itself. Game thread only.
+auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps) -> bool;
+/// Every open overmap takes part. Makes the overmap that a nemesis walks into.
+auto advance_nemesis(overmapbuffer& buffer) -> bool;
+struct signal {
+    tripoint_abs_sm at;
+    int power = 0;
+};
+auto signal_hordes(const std::vector<overmap*>& maps, const signal& heard) -> bool;
+auto track_nemesis(const std::vector<overmap*>& maps, const tripoint_abs_sm& at) -> bool;
+auto drop_nemesis(const std::vector<overmap*>& maps) -> bool;
 
 /// Whether the current thread is batching terrain edits on an overmap.
 auto batching() -> bool;

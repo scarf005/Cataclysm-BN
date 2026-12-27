@@ -4,9 +4,6 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "catacharset.h"
-#include "catalua.h"
-#include "catalua/catalua_impl.h"
-#include "catalua_sol.h"
 #include "character_id.h"
 #include "cube_direction.h" // IWYU pragma: associated
 #include "debug.h"
@@ -18,7 +15,7 @@
 #include "game.h"
 #include "game/dimension_world_type.h"
 #include "game/world_type.h"
-#include "init.h"
+#include "horde_rules.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -35,7 +32,6 @@
 #include "mod_manager.h"
 #include "mongroup.h"
 #include "monster.h"
-#include "mtype.h"
 #include "name.h"
 #include "npc.h"
 #include "om_direction.h" // IWYU pragma: associated
@@ -84,10 +80,6 @@
 #include <tuple>
 #include <vector>
 #include <vehicle/vehicle.h>
-
-static const efftype_id effect_pet("pet");
-
-static const species_id ZOMBIE("ZOMBIE");
 
 static const mongroup_id GROUP_ZOMBIE("GROUP_ZOMBIE");
 static const mongroup_id GROUP_NEMESIS("GROUP_NEMESIS");
@@ -1388,42 +1380,10 @@ void overmap::move_hordes() {
         mg.dec_interest(1);
 
         if ((mg.abs_pos.xy() == mg.target.xy()) || mg.interest <= 15) {
-            auto used_hook_target = false;
-
-            if (auto* state = DynamicDataLoader::get_instance().lua.get()) {
-                auto& lua = state->lua;
-                auto game = lua.globals()["game"];
-                auto behaviours_obj = game["horde_behaviours"].get<sol::object>();
-                if (behaviours_obj.is<sol::table>()) {
-                    auto behaviours = behaviours_obj.as<sol::table>();
-                    const auto fn_obj =
-                        behaviours.get_or<sol::object>(mg.horde_behaviour, sol::lua_nil);
-                    if (fn_obj.is<sol::protected_function>() || fn_obj.is<sol::function>()) {
-                        auto func = fn_obj.as<sol::protected_function>();
-                        auto params = lua.create_table();
-                        auto results = lua.create_table();
-                        params["results"] = results;
-                        params["group"] = &mg;
-                        params["pos_abs_sm"] = mg.abs_pos;
-                        params["target_abs_sm"] = mg.target;
-                        params["behaviour"] = mg.horde_behaviour;
-
-                        auto res = func(params);
-                        check_func_result(res);
-
-                        const auto hook_target = results.get<sol::optional<tripoint_abs_sm>>(
-                            "target");
-                        const auto hook_interest = results.get<sol::optional<int>>("interest");
-                        if (hook_target.has_value()) {
-                            mg.set_target(*hook_target);
-                            used_hook_target = true;
-                        }
-                        if (hook_interest.has_value()) { mg.set_interest(*hook_interest); }
-                    }
-                }
-            }
-
-            if (!used_hook_target) { mg.wander(*this); }
+            const auto choice = horde_rules::run_script(mg);
+            if (choice.target) { mg.set_target(*choice.target); }
+            if (choice.interest) { mg.set_interest(*choice.interest); }
+            if (!choice.target) { mg.wander(*this); }
         }
 
         // Decrease movement chance according to the terrain we're currently on.
@@ -1478,20 +1438,8 @@ void overmap::move_hordes() {
                 continue;
             }
 
-            // Check if the monster is a zombie.
-            auto& type = *(this_monster.type);
-            if (!type.species.contains(ZOMBIE) ||         // Only add zombies to hordes.
-                type.id == mtype_id("mon_jabberwock") ||  // Jabberwockies are an exception.
-                this_monster.get_speed() <= 30 ||         // So are very slow zombies, like crawling
-                                                          // zombies.
-                this_monster.has_flag(MF_IMMOBILE) ||     // Also exempt anything stationary.
-                this_monster.has_flag(MF_STATIONARY) ||   // Also exempt anything stationary.
-                this_monster.has_effect(effect_pet) ||    // "Zombie pet" zlaves are, too.
-                !this_monster.will_join_horde(INT_MAX) || // So are zombies who won't join a horde
-                                                          // of any size.
-                this_monster.mission_id != -1 // We mustn't delete monsters that are related to
-                                              // missions.
-            ) {
+            // Skip it also if it won't join a horde of any size.
+            if (!horde_rules::may_join(this_monster) || !this_monster.will_join_horde(INT_MAX)) {
                 // Don't delete the monster, just increment the iterator.
                 monster_map_it++;
                 continue;

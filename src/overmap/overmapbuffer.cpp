@@ -494,11 +494,15 @@ auto overmapbuffer::get_vehicle(const tripoint_abs_omt& p) -> std::vector<om_veh
 
 void overmapbuffer::signal_hordes(const tripoint_abs_sm& center, const int sig_power) {
     const auto radius = sig_power;
-    for (auto& om : get_overmaps_near(center, radius)) { om->signal_hordes(center, sig_power); }
+    const auto near = get_overmaps_near(center, radius);
+    if (overmap_store::signal_hordes(near, {.at = center, .power = sig_power})) { return; }
+    for (auto* const om : near) { om->signal_hordes(center, sig_power); }
 }
 
 void overmapbuffer::signal_nemesis(const tripoint_abs_sm p) {
-    for (auto* om : loaded_overmaps()) { om->signal_nemesis(p); }
+    const auto loaded = loaded_overmaps();
+    if (overmap_store::track_nemesis(loaded, p)) { return; }
+    for (auto* const om : loaded) { om->signal_nemesis(p); }
 }
 
 void overmapbuffer::process_mongroups() {
@@ -518,6 +522,7 @@ void overmapbuffer::move_hordes() {
     // TODO: fix point types
     const tripoint_abs_sm center(get_player_character().abs_sm_pos());
     auto overmaps = get_overmaps_near(center, radius);
+    if (overmap_store::advance_hordes(*this, overmaps)) { return; }
     std::ranges::for_each(overmaps, [](overmap* om) { om->move_hordes(); });
     std::ranges::for_each(overmaps, [this](overmap* om) { fix_mongroups(*om); });
 }
@@ -529,13 +534,16 @@ void overmapbuffer::add_nemesis(const tripoint_abs_omt& p) {
 }
 
 void overmapbuffer::move_nemesis() {
+    if (overmap_store::advance_nemesis(*this)) { return; }
     const auto overmap_ptrs = loaded_overmaps();
     std::ranges::for_each(overmap_ptrs, [](overmap* om) { om->move_nemesis(); });
     std::ranges::for_each(overmap_ptrs, [this](overmap* om) { fix_nemesis(*om); });
 }
 
 void overmapbuffer::remove_nemesis() {
-    for (auto* om : loaded_overmaps()) {
+    const auto loaded = loaded_overmaps();
+    if (overmap_store::drop_nemesis(loaded)) { return; }
+    for (auto* const om : loaded) {
         if (om->remove_nemesis()) { break; }
     }
 }

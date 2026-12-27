@@ -47,6 +47,9 @@ struct regional_settings;
 namespace overmap_notes {
 struct copy;
 } // namespace overmap_notes
+namespace overmap_store {
+struct group_access;
+} // namespace overmap_store
 template <typename E> struct enum_traits;
 
 struct city {
@@ -391,6 +394,7 @@ public:
 private:
     friend class overmapbuffer;
     friend class editmap;
+    friend struct overmap_store::group_access;
     /// Only the world buffer can register a successfully populated overmap.
     bool store_eligible = false;
     mutable std::optional<std::uint64_t> store_session;
