@@ -878,6 +878,7 @@ TEST_CASE("squad orders publish follower waypoints", "[mcp][engine_client][engin
     REQUIRE(stepped_roster.size() == 1);
     const auto& stepped = stepped_roster.front();
     CHECK(stepped.at("at") == target);
+    CHECK(stepped.at("reason").at("kind") == "task");
     const auto state = test.authority.boundary();
     REQUIRE(state);
     const auto wire = json::parse(serialize_boundary(*state));
@@ -890,6 +891,60 @@ TEST_CASE("squad orders publish follower waypoints", "[mcp][engine_client][engin
     CHECK(plan.at("opacity") == 0.65);
     CHECK(plan.at("legs").front().at("to") == target);
     CHECK(plan.at("legs").front().at("label") == "Guard");
+}
+
+/// A squad step moves along the cached route even when normal AI would pause. Send each
+/// order through the server and let the follower decide its own moves within one overmap tile.
+TEST_CASE(
+    "squad destinations work on ordinary NPC turns", "[mcp][engine_client][engine_client_server]") {
+    clear_map();
+    const auto avatar_start = get_avatar().abs_pos();
+    const auto center = tripoint_bub_ms{60, 60, 0};
+    get_avatar().setpos(map_local_to_abs(g->m, center));
+    const auto start = center + tripoint_east;
+    auto& follower = spawn_npc(start, "test_talker");
+    const auto id = follower.getID();
+    g->add_npc_follower(id);
+    follower.set_attitude(NPCATT_FOLLOW);
+    follower.set_fac(faction_id("your_followers"));
+    const auto cleanup = on_out_of_scope([&] {
+        g->remove_npc_follower(id);
+        clear_npcs();
+        get_avatar().setpos(avatar_start);
+    });
+    const auto boundary = map_boundary{};
+    auto test = fixture{};
+    using json = nlohmann::json;
+    const auto goal = map_local_to_abs(g->m, start + tripoint_east + tripoint_east + tripoint_east);
+    const auto target = json{
+        {"x", goal.x()},
+        {"y", goal.y()},
+        {"z", goal.z()},
+        {"dim", g->m.get_bound_dimension().str()},
+    };
+    const auto guard = GENERATE(false, true);
+    if (!guard) { talk_function::assign_guard(follower); }
+    const auto order = json{
+        {"npc_id", id.get_value()},
+        {"orders", json::array({{{guard ? "guard_at" : "move_to", target}}})},
+    };
+    test.pump(hello + rpc("exp.squad.order", order.dump(), "3"));
+    REQUIRE(follower.is_guarding() == guard);
+    REQUIRE(follower.path.size() >= 3);
+    // The squad step button bypasses the normal AI. Exercise the same decisions as waiting.
+    for (auto turn = 0; turn < 10 && follower.abs_pos() != goal; ++turn) {
+        follower.set_moves(100);
+        follower.move();
+    }
+    REQUIRE(follower.abs_pos() == goal);
+    CHECK_FALSE(follower.goto_to_this_pos.has_value());
+    if (guard) {
+        follower.set_moves(100);
+        follower.move();
+        CHECK(follower.abs_pos() == goal);
+    } else {
+        CHECK(follower.is_following());
+    }
 }
 
 TEST_CASE("a follower told to guard is shown where they stand", "[mcp][engine_client]") {

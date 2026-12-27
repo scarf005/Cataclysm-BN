@@ -1019,6 +1019,12 @@ void npc::move()
                has_charges( itype_oxygen_tank, 1 ) ||
                has_charges( itype_smoxygen_tank, 1 ) ) ) {
         action = npc_heal;
+    } else if( is_walking_with() && goto_to_this_pos && !in_vehicle && !sleep_at_this_pos &&
+               !path.empty() && path.back() == abs_to_bub( *goto_to_this_pos ) &&
+               get_map().passable( path.front() ) && !g->critter_at( path.front() ) &&
+               can_move_to( path.front(), true ) ) {
+        // A direct move can be a retreat. Only preempt combat for a clear next step.
+        action = npc_goto_to_this_pos;
     } else if( target != nullptr && ai_cache.danger > 0 ) {
         ZoneScopedN( "npc_attack_selector" );
         action = method_of_attack();
@@ -1168,6 +1174,16 @@ void npc::move()
             if( in_vehicle ) {
                 action = npc_pause;
                 goal = abs_omt_pos();
+            } else if( mission == NPC_MISSION_GUARD_ALLY && guard_pos != tripoint_abs_ms::min() &&
+                       guard_pos != abs_pos() && get_map().inbounds( guard_pos ) ) {
+                // Reaching the overmap tile does not mean we are at the assigned square.
+                const auto before = abs_pos();
+                update_path( abs_to_bub( guard_pos ) );
+                move_to_next();
+                if( abs_pos() == before ) {
+                    path.clear();
+                }
+                return;
             } else {
                 action = goal == abs_omt_pos() ?  npc_pause : npc_goto_destination;
             }
@@ -1731,10 +1747,23 @@ void npc::act_goto_to_this_pos()
         debugmsg( "npc_goto_to_this_pos set to true, but no target set" );
         return;
     }
-    update_path( abs_to_bub( goto_to_this_pos.value() ) );
+    const auto before = abs_pos();
+    update_path( abs_to_bub( *goto_to_this_pos ) );
+    if( path.empty() ) {
+        if( before != *goto_to_this_pos ) {
+            add_msg_if_npc( m_warning, _( "%s cannot reach the destination." ), name );
+        }
+        goto_to_this_pos.reset();
+        move_pause();
+        return;
+    }
     move_to_next();
+    if( abs_pos() == before ) {
+        // Replan after a blocked step instead of reusing the same path forever.
+        path.clear();
+    }
 
-    if( abs_pos() == goto_to_this_pos.value() ) {
+    if( goto_to_this_pos && abs_pos() == *goto_to_this_pos ) {
         add_msg( m_debug, "%s reached target", disp_name() );
         goto_to_this_pos = std::nullopt;
     }

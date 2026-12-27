@@ -166,8 +166,9 @@ auto squad_status(const bool ready) -> std::string {
                 map_local_to_abs(g->m, member->bub_pos()));
             const auto guarding = member->is_guarding();
             auto reason = squad_json{{"kind", "idle"}, {"first", nullptr}};
-            if (member->guard_pos != tripoint_abs_ms::min() || member->fetching_item
-                || member->goto_to_this_pos) {
+            if ((guarding && member->guard_pos != tripoint_abs_ms::min()
+                 && member->guard_pos != member->abs_pos())
+                || member->fetching_item || member->goto_to_this_pos) {
                 reason =
                     {{"kind", "order"},
                      {"label", engine_client::squad_route_label(*member)},
@@ -250,6 +251,15 @@ auto squad_order(const std::string_view params) -> bool {
         destination = {.kind = kind, .at = at};
     }
 
+    // Refuse an unreachable post before changing priorities or losing the previous order.
+    auto route = std::vector<tripoint_bub_ms>{};
+    if (destination && destination->kind != "pickup_at" && destination->at != member.abs_pos()) {
+        route = g->m.route(
+            member.bub_pos(), abs_to_map_local(g->m, destination->at),
+            member.get_legacy_pathfinding_settings(false), member.get_legacy_path_avoid());
+        if (route.empty()) { return false; }
+    }
+
     const auto set_flag = [&](const ally_rule flag, const bool enabled) {
         if (enabled) {
             member.rules.set_flag(flag);
@@ -272,9 +282,13 @@ auto squad_order(const std::string_view params) -> bool {
             member.rules.engagement = static_cast<combat_engagement>(level);
         }
     }
-    if (priorities.contains("guard")) {
+    if (!destination && priorities.contains("guard")) {
         const auto guard = priorities["guard"].get<int>() > 0;
-        if (guard && !member.is_guarding()) { talk_function::assign_guard(member); }
+        if (guard && !member.is_guarding()) {
+            member.goto_to_this_pos.reset();
+            member.path.clear();
+            talk_function::assign_guard(member);
+        }
         if (!guard && member.is_guarding()) {
             talk_function::stop_guard(member);
             member.path.clear();
@@ -284,20 +298,27 @@ auto squad_order(const std::string_view params) -> bool {
     // ones.
     if (destination) {
         const auto local = abs_to_map_local(g->m, destination->at);
-        member.path.clear();
-        const auto pickup = destination->kind == "pickup_at";
-        member.fetching_item = pickup;
-        if (pickup) {
-            if (member.is_guarding()) { talk_function::stop_guard(member); }
-            member.rules.set_flag(ally_rule::allow_pick_up);
-            member.guard_pos = tripoint_abs_ms::min();
-            member.wanted_item_pos = local;
-        } else {
+        member.goto_to_this_pos.reset();
+        member.fetching_item = destination->kind == "pickup_at";
+        if (destination->kind == "guard_at") {
             if (!member.is_guarding()) { talk_function::assign_guard(member); }
             member.set_mission(NPC_MISSION_GUARD_ALLY);
             member.guard_pos = destination->at;
+        } else {
+            if (member.is_guarding()) { talk_function::stop_guard(member); }
+            member.guard_pos = tripoint_abs_ms::min();
+            if (member.fetching_item) {
+                member.rules.set_flag(ally_rule::allow_pick_up);
+                member.wanted_item_pos = local;
+                member.path.clear();
+                member.update_path(local);
+                return true;
+            }
+            // Use the same one-shot destination as the spoken movement command.
+            if (!member.is_walking_with()) { member.set_attitude(NPCATT_FOLLOW); }
+            if (member.abs_pos() != destination->at) { member.goto_to_this_pos = destination->at; }
         }
-        member.update_path(local);
+        member.path = std::move(route);
     }
     return true;
 }
@@ -781,6 +802,9 @@ auto engine_server::call_method(const rpc::request& request) -> reply {
                     member->pick_up_item();
                 } else if (!member->path.empty()) {
                     member->move_to_next();
+                    if (member->goto_to_this_pos == member->abs_pos()) {
+                        member->goto_to_this_pos.reset();
+                    }
                 }
             }
         }
