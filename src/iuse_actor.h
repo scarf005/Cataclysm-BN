@@ -12,11 +12,9 @@
 #include "calendar.h"
 #include "color.h"
 #include "coordinates.h"
-#include "data_vars.h"
 #include "enums.h"
 #include "explosion.h"
 #include "game/handling_constants.h"
-#include "hsv_color.h"
 #include "iuse.h"
 #include "ret_val.h"
 #include "utils/string_id.h"
@@ -619,57 +617,4 @@ class iuse_pocket_dimension : public iuse_actor
         /// These return false if the travel failed. The player has not moved then.
         auto enter_pocket( player &p, item &it ) const -> bool;
         auto exit_pocket( player &p, item &it ) const -> bool;
-};
-
-class iuse_paint_stuff_config : public iuse_actor
-{
-    private:
-        bool color_swap = false;
-
-    public:
-        enum paint_layer {
-            both = 0,
-            fg,
-            bg,
-            num_layers
-        };
-
-        static constexpr auto LAYER_VAR = "PAINT_LAYER";
-        static constexpr auto IUSE_ACTION = "paint_stuff_cfg";
-
-        iuse_paint_stuff_config( const std::string &type = IUSE_ACTION ) : iuse_actor( type ) {}
-        ~iuse_paint_stuff_config() override = default;
-
-        void load( const JsonObject &obj ) override;
-        auto use( player &who, item &i, bool, const tripoint_bub_ms & ) const -> int override;
-        auto can_use( const Character &, const item &, bool,
-                      const tripoint_bub_ms & ) const -> ret_val<bool> override;
-        auto clone() const -> std::unique_ptr<iuse_actor> override;
-        void on_placed( item &, const tripoint_abs_ms & ) const override;
-        static paint_layer get_paint_layer( item &, bool change = false );
-        static void set_color( item & );
-};
-
-class iuse_paint_stuff : public iuse_actor
-{
-    private:
-        float charge_cost = 1.0f;
-
-    public:
-        static constexpr auto PAINT_VAR = "PAINT_COLOR";
-        static constexpr auto IUSE_ACTION = "paint_stuff";
-
-        iuse_paint_stuff( const std::string &type = IUSE_ACTION ) : iuse_actor( type ) {}
-        ~iuse_paint_stuff() override = default;
-
-        void load( const JsonObject &obj ) override;
-        auto use( player &, item &, bool, const tripoint_bub_ms & ) const -> int override;
-        auto can_use( const Character &, const item &, bool,
-                      const tripoint_bub_ms & ) const -> ret_val<bool> override;
-        auto clone() const -> std::unique_ptr<iuse_actor> override;
-        void info( const item &, std::vector<iteminfo> & ) const override;
-        void on_placed( item &, const tripoint_abs_ms & ) const override;
-
-        static std::optional<RGBColor> try_get_paint_color( const item &it );
-        static RGBColor get_paint_color( item &it );
 };

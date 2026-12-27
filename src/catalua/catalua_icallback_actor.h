@@ -28,6 +28,8 @@ struct lua_iuse_functions {
     sol::protected_function can_use = sol::lua_nil;
     /// Runs on every turn that the item is active.
     sol::protected_function on_tick = sol::lua_nil;
+    /// Runs when the map receives the item.
+    sol::protected_function on_placed = sol::lua_nil;
     /// Returns the lines that the description of the item shows.
     sol::protected_function info = sol::lua_nil;
     /// Gets the options from JSON, and returns a new table with those that the other functions get.
@@ -56,6 +58,7 @@ public:
     auto use(player& who, item& itm, bool tick, const tripoint_bub_ms& pos) const -> int override;
     auto can_use(const Character&, const item&, bool, const tripoint_bub_ms&) const
         -> ret_val<bool> override;
+    auto on_placed(item&, const tripoint_abs_ms&) const -> void override;
     void info(const item& itm, std::vector<iteminfo>& dump) const override;
     void finalize(const itype_id& id) override;
     auto activatable() const -> bool override { return funcs.activatable; }

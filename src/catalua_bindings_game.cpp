@@ -1238,6 +1238,7 @@ void cata::detail::reg_game_api( sol::state &lua )
     ) -> std::optional<tripoint_bub_ms> {
         return choose_adjacent_uilist( message, failure_message, allowed, name );
     } );
+    DOC_RETURNS( "TripointBubMs?, TripointBubMs?" );
     luna::set_fx( lib, "choose_area", [](
                       const std::string & message,
                       const tripoint_bub_ms & start_pos,

@@ -1,4 +1,5 @@
 #include "iuse.h"
+#include "item/graffiti.h"
 #include "item/book_scanning.h"
 
 #include "action.h"
@@ -251,6 +252,13 @@ int iuse::chop_moves( Character &ch, item &tool )
 int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix,
                                   const tripoint_bub_ms &where )
 {
+    const auto written = write_graffiti( p, { .prompt = prefix, .pos = where } );
+    return written && it != nullptr ? it->type->charges_to_use() : 0;
+}
+
+auto write_graffiti( player &p, const graffiti_options &opts ) -> bool
+{
+    const auto &[prefix, where] = opts;
     string_input_popup popup;
     std::string message = popup
                           .description( prefix + " " + _( "(To delete, clear the text and confirm)" ) )
@@ -258,7 +266,7 @@ int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix
                           .identifier( "graffiti" )
                           .query_string();
     if( popup.canceled() ) {
-        return 0;
+        return false;
     }
 
     bool grave = g->m.ter( where ) == t_grave_new;
@@ -273,7 +281,7 @@ int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix
                 p.add_msg_if_player( m_info, _( "You manage to get rid of the message on the surface." ) );
             }
         } else {
-            return 0;
+            return false;
         }
     } else {
         g->m.set_graffiti( where, message );
@@ -285,11 +293,7 @@ int iuse::handle_ground_graffiti( player &p, item *it, const std::string &prefix
         move_cost = 2 * message.length();
     }
     p.moves -= move_cost;
-    if( it != nullptr ) {
-        return it->type->charges_to_use();
-    } else {
-        return 0;
-    }
+    return true;
 }
 
 bool item::release_monster( const tripoint_bub_ms &target, const int radius )

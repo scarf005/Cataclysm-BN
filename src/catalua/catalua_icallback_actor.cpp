@@ -142,6 +142,20 @@ auto lua_iuse_actor::can_use(
     return ret_val<bool>::make_failure();
 }
 
+auto lua_iuse_actor::on_placed(item& it, const tripoint_abs_ms& pos) const -> void {
+    if (funcs.on_placed == sol::lua_nil) { return; }
+    try {
+        auto params =
+            sol::state_view(funcs.on_placed.lua_state())
+                .create_table_with("item", &it, "pos", cata::detail::lua_coords::to_lua(pos),
+                                   "options", get_options());
+        auto result = funcs.on_placed(params);
+        check_func_result(result);
+    } catch (const std::exception& e) {
+        debugmsg("Failed to run on_placed of iuse_function k='%s': %s", type, e.what());
+    }
+}
+
 void lua_iuse_actor::info(const item& itm, std::vector<iteminfo>& dump) const {
     if (funcs.info == sol::lua_nil) { return; }
     try {

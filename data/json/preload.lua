@@ -94,6 +94,7 @@ for _, uses in ipairs({
   require("lua/iuse/bionics"),
   require("lua/iuse/guns"),
   require("lua/iuse/inscriptions"),
+  require("lua/iuse/paint"),
   require("lua/iuse/wounds"),
   require("lua/iuse/sewing"),
   require("lua/iuse/furniture"),

@@ -1,4 +1,5 @@
 #include "catalua_bindings.h"
+#include "data_vars.h"
 
 #include "action.h"
 #include "artifact.h"
@@ -529,7 +530,13 @@ void cata::detail::reg_colors( sol::state &lua )
                 luna::no_constructor
             );
 
-        luna::set( ut, "name", &RGBColor::friendly_name );
+        luna::set_fx( ut, "name", &RGBColor::friendly_name );
+        DOC( "The #rrggbbaa value used in saved variables." );
+        luna::set_fx( ut, "hex", []( const RGBColor & color ) -> std::string {
+            auto value = std::string{};
+            data_vars::type_converter_t<RGBColor>{}( color, value );
+            return value;
+        } );
 
         DOC( "RGB Color Getters." );
         luna::userlib lib = luna::begin_lib( lua, "rgb_colors" );

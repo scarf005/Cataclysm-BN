@@ -55,6 +55,7 @@
 #include "item/iteminfo_query.h"
 #include "itype.h"
 #include "iuse.h"
+#include "hsv_color.h"
 #include "iuse_actor.h"
 #include "math/line.h"
 #include "locations.h"
@@ -1756,7 +1757,7 @@ void item::basic_info( std::vector<iteminfo> &info, const iteminfo_query *parts,
                            "<header>" + weapon_categories + "</header>" );
     }
 
-    if( has_var( TINT_COLOR_VAR_NAME ) && !get_use( iuse_paint_stuff::IUSE_ACTION ) ) {
+    if( has_var( TINT_COLOR_VAR_NAME ) && !get_use( "paint_stuff" ) ) {
         const auto c = get_var<RGBColor>( TINT_COLOR_VAR_NAME, {} );
         const auto fg = get_var<RGBColor>( TINT_COLOR_FG_VAR_NAME, c );
         const auto bg = get_var<RGBColor>( TINT_COLOR_BG_VAR_NAME, c );
@@ -5369,8 +5370,8 @@ std::string item::tname( unsigned int quantity, bool with_prefix, unsigned int t
             tagtext += _( " (scanned)" );
         }
     }
-    if( const auto paint = iuse_paint_stuff::try_get_paint_color( *this ); paint && *paint != RGBColor{} ) {
-        tagtext += string_format( " (%s)", paint->friendly_name() );
+    if( const auto paint = get_var<RGBColor>( "PAINT_COLOR", {} ); paint != RGBColor{} ) {
+        tagtext += string_format( " (%s)", paint.friendly_name() );
     }
     if( has_flag( flag_ETHEREAL_ITEM ) ) {
         tagtext += string_format( _( " (%s turns)" ), std::to_string( static_cast<int>( get_var( "ethereal",

@@ -6,6 +6,7 @@
 #include "catalua_luna_doc.h"
 
 #include "catalua/lua_sidebar_widgets.h"
+#include "output.h"
 #include "panels.h"
 #include "ui.h"
 #include "popup.h"
@@ -24,6 +25,7 @@ void cata::detail::reg_ui_elements( sol::state &lua )
             );
         DOC( "Sets title which is on the top line." );
         luna::set_fx( ut, "title", []( uilist & ui, const std::string & text ) { ui.title = text; } );
+        luna::set_fx( ut, "half_height", []( uilist & ui ) { ui.w_height_setup = TERMY / 2; } );
         DOC( "Sets text which is in upper box." );
         luna::set_fx( ut, "text", []( uilist & ui, const std::string & input ) { ui.text = input; } );
         DOC( "Folds the text in the upper box to this many characters and makes the menu wide enough for it. By default, the text sets the width." );
