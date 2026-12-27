@@ -11,6 +11,7 @@
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
 #include "engine_client/item_facts.h"
+#include "engine_client/profile_options.h"
 #include "enums.h"
 #include "examine_item_menu.h"
 #include "game.h"
@@ -1423,7 +1424,7 @@ void advanced_inventory::display()
             spane.set_filter( "" );
         } else if( action == "TOGGLE_FILTER_AUTORESET" ) {
             get_options().get_option( "AIM_AUTORESET_FILTER" ).setNext();
-            get_options().save();
+            engine_client::save_profile_options( { "AIM_AUTORESET_FILTER" } );
         } else if( action == "TOGGLE_AUTO_PICKUP" ) {
             if( sitem == nullptr || !sitem->is_item_entry() ) {
                 continue;

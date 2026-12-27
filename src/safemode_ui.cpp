@@ -16,6 +16,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/settings_filter.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
@@ -484,7 +485,7 @@ void safemode::show( const std::string &custom_name_in, bool is_safemode_in )
             test_pattern( tab, line );
         } else if( action == "SWITCH_SAFEMODE_OPTION" ) {
             get_options().get_option( "SAFEMODE" ).setNext();
-            get_options().save();
+            engine_client::save_profile_options( { "SAFEMODE" } );
         }
     }
 
@@ -596,7 +597,7 @@ void safemode::add_rule( const std::string &rule_in, const Attitude attitude_in,
     if( !get_option<bool>( "SAFEMODE" ) &&
         query_yn( _( "Safe Mode is not enabled in the options.  Enable it now?" ) ) ) {
         get_options().get_option( "SAFEMODE" ).setNext();
-        get_options().save();
+        engine_client::save_profile_options( { "SAFEMODE" } );
     }
 }
 

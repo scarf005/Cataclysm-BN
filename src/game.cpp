@@ -58,6 +58,7 @@
 #include "engine_client/engine_client_presentation.h"
 #include "engine_client/known_square.h"
 #include "engine_client/map_perception.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/protocol_engine.h"
 #include "engine_client/target_screen.h"
 #include "engine_client/tile_parts.h"
@@ -633,7 +634,7 @@ void game_ui::init_ui()
 
     get_options().get_option( "TERMINAL_X" ).setValue( TERMX * get_scaling_factor() );
     get_options().get_option( "TERMINAL_Y" ).setValue( TERMY * get_scaling_factor() );
-    get_options().save();
+    engine_client::save_profile_options( { "TERMINAL_X", "TERMINAL_Y" } );
 #else
     if( protocol_engine() ) {
         // The headless protocol engine has a cell for each pixel.
@@ -641,7 +642,7 @@ void game_ui::init_ui()
         TERMY = get_terminal_height();
         get_options().get_option( "TERMINAL_X" ).setValue( TERMX );
         get_options().get_option( "TERMINAL_Y" ).setValue( TERMY );
-        get_options().save();
+        engine_client::save_profile_options( { "TERMINAL_X", "TERMINAL_Y" } );
         return;
     }
     ensure_term_size();

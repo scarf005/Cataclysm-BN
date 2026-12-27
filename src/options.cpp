@@ -54,6 +54,7 @@
 #include "translations.h"
 #include "ui_manager.h"
 #include "utils/json_files.h"
+#include "utils/unread_files.h"
 #include "worldfactory.h"
 
 #if defined(CATA_ANDROID_APP)
@@ -64,6 +65,7 @@
 #include <cstdlib>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -1716,10 +1718,36 @@ const auto server_has_profile = []
     return value != nullptr && std::string( value ) == "1";
 }
 ();
+auto assumed_profile_server = std::optional<bool> {};
+
+/// What options.json has, by the id of the option. An option can have another value for this session
+/// alone, and the server takes a change only from the value in the file.
+auto saved_values = std::map<std::string, std::string> {};
+
+auto remember_saved_values() -> void
+{
+    for( const auto &domain : profile_domains ) {
+        const auto id = domain.fields.at( "id" ).get<std::string>();
+        saved_values[id] = domain.values.at( id ).getValue( true );
+    }
+}
 } // namespace
+
+auto engine_client::assume_profile_server( const std::optional<bool> owned ) -> void
+{
+    assumed_profile_server = owned;
+}
+
+auto engine_client::note_saved_option( const std::string &id, const std::string &value ) -> void
+{
+    saved_values[id] = value;
+}
 
 auto engine_client::has_profile_server() -> bool
 {
+    if( assumed_profile_server ) {
+        return *assumed_profile_server;
+    }
     // A replay runs on a copy of the profile. The server knows only the player's own one.
     const auto &server = calculation::configured_server();
     return server_has_profile && !replay::uses_config_copy() && server.port != 0 &&
@@ -1819,6 +1847,76 @@ auto accepts_profile_value( const profile_json &row, const std::string &value ) 
     const auto parsed = static_cast<float>( *number );
     return parsed >= row.at( "min" ).get<float>() && parsed <= row.at( "max" ).get<float>();
 }
+
+/// Let the server put the value of `next` in the profile, unless the file has it already.
+auto commit_option( const profile_domain &domain, const options_manager::cOpt &next ) ->
+std::expected<void, std::string>
+{
+    const auto id = domain.fields.at( "id" ).get<std::string>();
+    const auto saved = next.getValue( true );
+    auto &was = saved_values[id];
+    if( was == saved ) {
+        return {};
+    }
+    auto row = profile_row( domain, {} );
+    row.erase( "set" );
+    row.erase( "refusal" );
+    row["default"] = domain.initial;
+    row["info"] = row.at( "tooltip" );
+    // The server takes a number without its unit.
+    const auto unit = row.value( "suffix", std::string{} );
+    const auto value = saved.substr( 0, saved.size() - unit.size() );
+    const auto params = profile_json{ { "definition", std::move( row ) }, { "was", was },
+        { "value", value }, { "saved", saved } };
+    try {
+        const auto answer = calculation::ask_world( "profile.option", params );
+        if( !answer ) {
+            return std::unexpected( answer.error() );
+        }
+        calculation::decode_or_fail( "profile.option", answer->result, [&]( const auto & result ) {
+            if( result.at( "value" ).template get<std::string>() != saved ) {
+                throw std::runtime_error( "wrong profile option value" );
+            }
+        } );
+    } catch( const calculation::world_in_use &error ) {
+        return std::unexpected( error.what() );
+    }
+    was = saved;
+    return {};
+}
+
+auto write_whole_profile() -> bool
+{
+    return write_to_file( PATH_INFO::options(), []( std::ostream & fout ) {
+        JsonOut jout( fout, true );
+        get_options().serialize( jout );
+    }, _( "options" ) );
+}
+
+/// The value of each option in the file, after the options that it lacks were added to its end. The
+/// other entries stay, also those that this version does not know.
+auto complete_profile_file() -> std::map<std::string, std::string>
+{
+    const auto path = PATH_INFO::options();
+    auto rows = file_exist( path ) ? profile_json::parse( whole_file( path ) ) : profile_json::array();
+    auto in_file = std::map<std::string, std::string> {};
+    for( const auto &row : rows ) {
+        in_file[row.at( "name" ).get<std::string>()] = row.at( "value" ).get<std::string>();
+    }
+    auto present = std::ostringstream{};
+    auto jout = JsonOut( present );
+    get_options().serialize( jout );
+    const auto count = rows.size();
+    for( auto &row : profile_json::parse( present.view() ) ) {
+        if( !in_file.contains( row.at( "name" ).get<std::string>() ) ) {
+            rows.push_back( std::move( row ) );
+        }
+    }
+    if( rows.size() != count ) {
+        write_to_file( path, [&]( std::ostream & fout ) { fout << rows.dump( 2 ); } );
+    }
+    return in_file;
+}
 } // namespace
 
 auto engine_client::profile_options( const profile_view &view ) -> nlohmann::json
@@ -1840,7 +1938,7 @@ std::expected<std::string, std::string>
     if( domain == profile_domains.end() ) {
         return std::unexpected( _( "Not possible here." ) );
     }
-    auto row = profile_row( *domain, view );
+    const auto row = profile_row( *domain, view );
     if( !row.contains( "set" ) ) {
         return std::unexpected( row.at( "refusal" ).get<std::string>() );
     }
@@ -1860,23 +1958,8 @@ std::expected<std::string, std::string>
     auto next = option;
     next.setValue( value );
     const auto saved = next.getValue( true );
-    row.erase( "set" );
-    row["default"] = domain->initial;
-    row["info"] = row.at( "tooltip" );
-    const auto params = profile_json{ { "definition", std::move( row ) }, { "was", change.at( "was" ) },
-        { "value", value }, { "saved", saved } };
-    try {
-        const auto answer = calculation::ask_world( "profile.option", params );
-        if( !answer ) {
-            return std::unexpected( answer.error() );
-        }
-        calculation::decode_or_fail( "profile.option", answer->result, [&]( const auto & result ) {
-            if( result.at( "value" ).template get<std::string>() != saved ) {
-                throw std::runtime_error( "wrong profile option value" );
-            }
-        } );
-    } catch( const calculation::world_in_use &error ) {
-        return std::unexpected( error.what() );
+    if( const auto done = commit_option( *domain, next ); !done ) {
+        return std::unexpected( done.error() );
     }
 
     // Rust has already committed the profile. A later change through the old menu must preserve it.
@@ -1897,6 +1980,63 @@ std::expected<std::string, std::string>
         define_worlds();
     }
     return saved;
+}
+
+auto engine_client::save_profile_options( const std::vector<std::string> &ids ) -> bool
+{
+    auto &settings = get_options();
+    if( !has_profile_server() ) {
+        return settings.save();
+    }
+    settings.cache_to_globals();
+    update_volumes();
+    auto problem = std::optional<std::string> {};
+    for( const auto &domain : profile_domains ) {
+        const auto id = domain.fields.at( "id" ).get<std::string>();
+        if( !std::ranges::contains( ids, id ) ) {
+            continue;
+        }
+        if( const auto done = commit_option( domain, domain.values.at( id ) ); !done ) {
+            problem = done.error();
+            continue;
+        }
+#if defined(CATA_SDL)
+        // The next start reads this file before the options. settle_profile() repairs it if the
+        // program ends here.
+        if( id == "COMPUTE_ACCELERATION" ) {
+            preload_config::save();
+        }
+#endif
+    }
+    if( problem ) {
+        popup( _( "Failed to write %1$s to \"%2$s\": %3$s" ), _( "options" ), PATH_INFO::options(),
+               *problem );
+    }
+    return !problem;
+}
+
+auto engine_client::settle_profile() -> void
+{
+    // Defaults stand in for options that could not be read. Those stay until the player changes one.
+    if( is_unread_file( PATH_INFO::options() ) ) {
+        return;
+    }
+    if( !has_profile_server() ) {
+        get_options().save();
+        return;
+    }
+    try {
+        // A value that the game cannot use now stays too, such as a sound pack that is not there.
+        for( const auto &[id, value] : complete_profile_file() ) {
+            saved_values[id] = value;
+        }
+    } catch( const std::exception &err ) {
+        DebugLog( DL::Error, DC::Main ) << "Could not complete the options: " << err.what();
+    }
+#if defined(CATA_SDL)
+    // The options decide. This file can be missing or older than them.
+    preload_config::save();
+#endif
 }
 
 void options_manager::init()
@@ -4126,7 +4266,13 @@ std::string{ _( "Current world" ) } :
             ui_manager::redraw();
             refresh_display();
 
-            save();
+            auto changed = std::vector<std::string> {};
+            for( const auto &[id, before] : OPTIONS_OLD ) {
+                if( before != OPTIONS[id] ) {
+                    changed.push_back( id );
+                }
+            }
+            engine_client::save_profile_options( changed );
             if( ingame && world_options_changed ) {
                 world_generator->active_world->info->WORLD_OPTIONS = ACTIVE_WORLD_OPTIONS;
                 world_generator->active_world->info->save();
@@ -4161,7 +4307,7 @@ std::string{ _( "Current world" ) } :
         TERMY -= TERMY % scaling_factor;
         get_option( "TERMINAL_X" ).setValue( std::max( FULL_SCREEN_WIDTH * scaling_factor, TERMX ) );
         get_option( "TERMINAL_Y" ).setValue( std::max( FULL_SCREEN_HEIGHT * scaling_factor, TERMY ) );
-        save();
+        engine_client::save_profile_options( { "TERMINAL_X", "TERMINAL_Y" } );
 
         resize_term( ::get_option<int>( "TERMINAL_X" ), ::get_option<int>( "TERMINAL_Y" ) );
     }
@@ -4349,14 +4495,19 @@ void options_manager::cache_to_globals()
 
 bool options_manager::save()
 {
-    const auto savefile = PATH_INFO::options();
+    if( engine_client::has_profile_server() ) {
+        return engine_client::save_profile_options( profile_domains |
+        std::views::transform( []( const auto & domain ) {
+            return domain.fields.at( "id" ).template get<std::string>();
+        } ) | std::ranges::to<std::vector>() );
+    }
     cache_to_globals();
     update_volumes();
 
-    auto const ok = write_to_file( savefile, [&]( std::ostream & fout ) {
-        JsonOut jout( fout, true );
-        serialize( jout );
-    }, _( "options" ) );
+    const auto ok = write_whole_profile();
+    if( ok ) {
+        remember_saved_values();
+    }
 
 #if defined(CATA_SDL)
     preload_config::save();
@@ -4371,6 +4522,7 @@ void options_manager::load()
     read_from_file_json( file, [&]( JsonIn & jsin ) {
         deserialize( jsin );
     }, true );
+    remember_saved_values();
 
     cache_to_globals();
 }

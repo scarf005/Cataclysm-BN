@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine_client/profile_options.h"
 #include "filesystem.h"
 #include "language.h"
 #include "mod_manager.h"
@@ -316,7 +317,7 @@ auto reset_title_option_to_default() -> void
     }
 
     option.setValue( title_screen::default_option_id );
-    options.save();
+    engine_client::save_profile_options( { std::string( title_screen::option_id ) } );
 }
 
 } // namespace

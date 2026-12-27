@@ -320,7 +320,9 @@ auto set_autosave(const bool value) -> std::optional<std::string> {
             if (result.at("enabled") != value) { throw std::runtime_error("wrong autosave value"); }
         });
     } catch (const calculation::world_in_use& err) { return err.what(); }
-    get_options().get_option("AUTOSAVE").setValue(std::string{value ? "true" : "false"});
+    const auto text = std::string{value ? "true" : "false"};
+    note_saved_option("AUTOSAVE", text);
+    get_options().get_option("AUTOSAVE").setValue(text);
     return std::nullopt;
 }
 

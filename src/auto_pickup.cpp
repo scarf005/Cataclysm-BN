@@ -13,6 +13,7 @@
 #include "cursesdef.h"
 #include "debug.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/settings_filter.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
@@ -399,7 +400,7 @@ void user_interface::show()
         } else if( action == "SWITCH_AUTO_PICKUP_OPTION" ) {
             // TODO: Now that NPCs use this function, it could be used for them too
             get_options().get_option( "AUTO_PICKUP" ).setNext();
-            get_options().save();
+            engine_client::save_profile_options( { "AUTO_PICKUP" } );
         }
     }
 
@@ -533,7 +534,7 @@ void player_settings::add_rule( const item *it )
     if( !get_option<bool>( "AUTO_PICKUP" ) &&
         query_yn( _( "Autopickup is not enabled in the options.  Enable it now?" ) ) ) {
         get_options().get_option( "AUTO_PICKUP" ).setNext();
-        get_options().save();
+        engine_client::save_profile_options( { "AUTO_PICKUP" } );
     }
 }
 

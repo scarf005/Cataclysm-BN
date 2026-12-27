@@ -4,6 +4,7 @@
 #include "color.h"
 #include "cursesdef.h"
 #include "engine_client/engine_client_component.h"
+#include "engine_client/profile_options.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "game.h"
@@ -280,7 +281,7 @@ void auto_note_manager_gui::show()
                 get_options().get_option( "AUTO_NOTES_MAP_EXTRAS" ).setNext();
             }
 
-            get_options().save();
+            engine_client::save_profile_options( { "AUTO_NOTES", "AUTO_NOTES_MAP_EXTRAS" } );
         } else if( currentAction == "QUIT" ) {
             break;
         }

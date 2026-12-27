@@ -19,6 +19,7 @@
 #include "utils/cata_libintl.h"
 #include "catacharset.h"
 #include "debug.h"
+#include "engine_client/profile_options.h"
 #include "filesystem.h"
 #include "fstream_utils.h"
 #include "json.h"
@@ -326,7 +327,7 @@ void prompt_select_lang_on_startup()
     }
 
     get_options().get_option( "USE_LANG" ).setValue( res );
-    get_options().save();
+    engine_client::save_profile_options( { "USE_LANG" } );
 
     set_language();
 }

@@ -46,11 +46,11 @@
 #include "engine_client/calculation.h"
 #include "engine_client/engine_client_session.h"
 #include "engine_client/game_session.h"
+#include "engine_client/profile_options.h"
 #include "engine_client/protocol_engine.h"
 #include "options.h"
 #include "output.h"
 #include "utils/path_info.h"
-#include "utils/unread_files.h"
 #include "replay/replay.h"
 #include "rng.h"
 #include "type_id.h"
@@ -844,10 +844,7 @@ int main( int argc, char *argv[] )
 
     get_options().init();
     get_options().load();
-    // Defaults stand in for options that could not be read. Those stay until the player changes one.
-    if( !is_unread_file( PATH_INFO::options() ) ) {
-        get_options().save();
-    }
+    engine_client::settle_profile();
     set_language(); // Have to set locale before initializing ncurses
 #if defined(CATA_SDL)
     switch( use_offscreen_video_driver_for_headless_sdl() ) {
