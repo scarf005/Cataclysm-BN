@@ -1,0 +1,16 @@
+[
+  {
+    "type": "TOOL",
+    "id": "test_cooker",
+    "copy-from": "multi_cooker",
+    "name": "test sandwich cooker",
+    "use_action": {
+      "type": "multicooker",
+      "charges_to_start": 25,
+      "charges_per_minute": 1,
+      "time_mult": 0.75,
+      "recipes": ["test_sandwich"],
+      "temporary_tools": ["test_hacksaw"],
+    },
+  },
+]

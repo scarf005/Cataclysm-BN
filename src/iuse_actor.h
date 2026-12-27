@@ -566,26 +566,6 @@ class heal_actor : public iuse_actor
         void info( const item &, std::vector<iteminfo> & ) const override;
 };
 
-
-class multicooker_iuse : public iuse_actor
-{
-    public:
-        bool do_hallu;
-        int charges_to_start;
-        float time_mult = 1.0f;
-        float charges_per_minute;
-        std::set<recipe_id> recipes;
-        std::set<std::string> subcategories;
-        std::set<std::string> temporary_tools;
-
-        multicooker_iuse( const std::string &type = "multicooker" ) : iuse_actor( type ) {}
-
-        ~multicooker_iuse() override = default;
-        void load( const JsonObject &obj ) override;
-        int use( player &, item &, bool, const tripoint_bub_ms & ) const override;
-        std::unique_ptr<iuse_actor> clone() const override;
-};
-
 class iuse_dimension_travel : public iuse_actor
 {
     public:

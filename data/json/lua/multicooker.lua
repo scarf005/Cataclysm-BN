@@ -1,4 +1,4 @@
--- The jobs of multicooker furniture. The furniture keeps them in its variables, which are all text.
+-- Recipe and batch menus for both kinds of multicooker, and the jobs kept in furniture variables.
 
 local duration_of_minute = 60
 local moves_per_second = 100
@@ -87,7 +87,65 @@ local end_job = function(pos)
   end
 end
 
+local maximum_batches = 50
+-- What a menu returns if it has no entries.
+local menu_without_entries = -1024
+
+---Lets the player choose a recipe and how many batches of it to cook.
+---@param opts { user: Character, pos: TripointBubMs, inventory: Inventory, categories: table<string, boolean>, recipes: table<string, boolean>, cost: fun(job: CookingJob, preview: boolean): number }
+---@return CookingJob?
+local choose_job = function(opts)
+  local user, pos = opts.user, opts.pos
+  local recipes = {} ---@type RecipeId[]
+  for _, recipe in ipairs(gapi.get_learned_recipes()) do
+    if opts.categories[recipe:obj().subcategory] or opts.recipes[recipe:str()] then recipes[#recipes + 1] = recipe end
+  end
+  ---@param entry { menu: UiList, job: CookingJob, text: string, name: string|integer, preview: boolean? }
+  local add_job = function(entry)
+    local job = entry.job
+    local cost = opts.cost(job, entry.preview or false)
+    entry.menu:add_choice({
+      text = string.format(entry.text, entry.name, cost),
+      enable = gapi.can_make_recipe({ recipe = job.recipe, inventory = opts.inventory, batch = job.batch }),
+    })
+  end
+
+  local dishes = UiList.new()
+  dishes:text(locale.gettext("Choose desired recipe:"))
+  for _, recipe in ipairs(recipes) do
+    add_job({
+      menu = dishes,
+      preview = true,
+      job = { pos = pos, recipe = recipe, batch = 1 },
+      text = locale.gettext("%s (%1.f charges)"),
+      name = recipe:obj():result_name(false),
+    })
+  end
+  local choice = dishes:query()
+  if choice == menu_without_entries and user:is_avatar() then
+    local text = locale.gettext("You don't know of anything you could craft with this.")
+    gapi.add_msg(MsgType.warning, text)
+  end
+  local recipe = recipes[choice + 1]
+  if not recipe then return nil end
+
+  local batches = UiList.new()
+  batches:text(locale.gettext("Choose batch count:"))
+  for batch = 1, maximum_batches do
+    add_job({
+      menu = batches,
+      job = { pos = pos, recipe = recipe, batch = batch },
+      text = locale.gettext("%s batches (%1.f charges)"),
+      name = batch,
+    })
+  end
+  local batch = batches:query() + 1
+  if batch < 1 then return nil end
+  return { pos = pos, recipe = recipe, batch = batch }
+end
+
 return {
+  choose_job = choose_job,
   grid_at = grid_at,
   number_var = number_var,
   job_cost = job_cost,

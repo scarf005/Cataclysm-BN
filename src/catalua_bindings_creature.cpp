@@ -874,6 +874,8 @@ void cata::detail::reg_monster( sol::state &lua )
         } );
         DOC( "Turns the monster into another type. It keeps its share of hit points." );
         SET_FX_T( poly, void( const mtype_id & ) );
+        DOC( "Whether this monster is a hallucination." );
+        SET_MEMB( hallucination );
         DOC( "How long the monster stays before it vanishes." );
         SET_FX_T( set_summon_time, void( const time_duration & ) );
         DOC( "Urge to walk to where it heard a noise. Drops with each move." );

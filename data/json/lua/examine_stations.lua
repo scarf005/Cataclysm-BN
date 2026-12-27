@@ -20,10 +20,6 @@ local trait_burrow = MutationBranchId.new("BURROW")
 -- These fuels can also come from the ground near the furniture.
 local ground_fuels = { charcoal = true, coal_lump = true }
 local pickup_range = 6
-local maximum_batches = 50
--- What a menu returns if it has no entries.
-local menu_without_entries = -1024
-
 local examine = require("lua/gas_station").examine
 
 ---Whether an item put up the furniture on a tile, so that it can be taken down again.
@@ -530,74 +526,20 @@ local id_set = function(pos, key)
   return ids
 end
 
----The learned recipes that this cooker can make.
----@param pos TripointBubMs
----@return RecipeId[]
-local cooker_recipes = function(pos)
-  local categories, ids = id_set(pos, "CATEGORYIDS"), id_set(pos, "RECIPEIDS")
-  local found = {}
-  for _, recipe in ipairs(gapi.get_learned_recipes()) do
-    if categories[recipe:obj().subcategory] or ids[recipe:str()] then found[#found + 1] = recipe end
-  end
-  return found
-end
-
----Lets the player choose a recipe and how many batches of it to cook.
----@param params ExamineParams
----@param at_hand Inventory
----@return CookingJob?
-local choose_job = function(params, at_hand)
-  local user, pos = params.user, params.pos
-  local recipes = cooker_recipes(pos)
-  ---@param opts { menu: UiList, job: CookingJob, text: string, name: any }
-  local add_job = function(opts)
-    local job = opts.job
-    local cost = cooker.job_cost(job)
-    opts.menu:add_choice({
-      text = string.format(opts.text, opts.name, cost.charges),
-      enable = gapi.can_make_recipe({ recipe = job.recipe, inventory = at_hand, batch = job.batch }),
-    })
-  end
-
-  local dishes = UiList.new()
-  dishes:text(locale.gettext("Choose desired recipe:"))
-  for _, recipe in ipairs(recipes) do
-    add_job({
-      menu = dishes,
-      job = { pos = pos, recipe = recipe, batch = 1 },
-      text = locale.gettext("%s (%1.f charges)"),
-      name = recipe:obj():result_name(false),
-    })
-  end
-  local choice = dishes:query()
-  if choice == menu_without_entries and user:is_avatar() then
-    local text = locale.gettext("You don't know of anything you could craft with this.")
-    gapi.add_msg(MsgType.warning, text)
-  end
-  local recipe = recipes[choice + 1]
-  if not recipe then return nil end
-
-  local batches = UiList.new()
-  batches:text(locale.gettext("Choose batch count:"))
-  for batch = 1, maximum_batches do
-    add_job({
-      menu = batches,
-      job = { pos = pos, recipe = recipe, batch = batch },
-      text = locale.gettext("%s batches (%1.f charges)"),
-      name = batch,
-    })
-  end
-  local batch = batches:query() + 1
-  if batch < 1 then return nil end
-  return { pos = pos, recipe = recipe, batch = batch }
-end
-
 ---@param params ExamineParams
 local start_cooking = function(params)
   local user, pos = params.user, params.pos
   local furn = gapi.get_map():get_furn_at(pos):obj()
   local at_hand = gapi.get_crafting_inventory_with(gapi.get_avatar(), furn:int_id())
-  local job = choose_job(params, at_hand)
+  local job = cooker.choose_job({
+    user = user,
+    pos = pos,
+    inventory = at_hand,
+    categories = id_set(pos, "CATEGORYIDS"),
+    recipes = id_set(pos, "RECIPEIDS"),
+    ---@param candidate CookingJob
+    cost = function(candidate) return cooker.job_cost(candidate).charges end,
+  })
   if not job then return end
 
   local charges = cooker.job_cost(job).charges

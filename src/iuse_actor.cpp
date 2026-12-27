@@ -4,7 +4,6 @@
 #include "engine_client/engine_client_presentation.h"
 
 #include "action.h"
-#include "action_time_scale.h"
 #include "activity_handlers.h"
 #include "item/ammo.h"
 #include "animation.h"
@@ -37,7 +36,6 @@
 #include "flat_set.h"
 #include "game.h"
 #include "game_inventory.h"
-#include "handle_liquid.h"
 #include "hsv_color.h"
 #include "int_id.h"
 #include "inventory.h"
@@ -71,7 +69,6 @@
 #include "pldata.h"
 #include "popup.h"
 #include "recipe.h"
-#include "craft/consume_requirements.h"
 #include "craft/recipe_dictionary.h"
 #include "reload/reload.h"
 #include "reload/reload_ui.h"
@@ -131,10 +128,7 @@ static const efftype_id effect_bleed( "bleed" );
 static const efftype_id effect_pet( "pet" );
 static const efftype_id effect_disinfected( "disinfected" );
 static const efftype_id effect_infected( "infected" );
-static const efftype_id effect_hallu( "hallu" );
 static const efftype_id effect_recover( "recover" );
-static const efftype_id effect_run( "run" );
-static const efftype_id effect_visuals( "visuals" );
 
 static const fault_id fault_bionic_nonsterile( "fault_bionic_nonsterile" );
 
@@ -152,8 +146,6 @@ static const trait_id trait_PYROMANIA( "PYROMANIA" );
 
 
 static const itype_id itype_UPS( "UPS" );
-
-static const mtype_id mon_hallu_multicooker( "mon_hallu_multicooker" );
 
 static const flag_id flag_NO_PAINT( "NO_PAINT" );
 
@@ -2462,362 +2454,6 @@ void heal_actor::info( const item &, std::vector<iteminfo> &dump ) const
     }
 
     dump.emplace_back( "HEAL", _( "Moves to use: " ), move_cost );
-}
-
-void multicooker_iuse::load( const JsonObject &obj )
-{
-    assign( obj, "do_hallu", do_hallu );
-    assign( obj, "charges_to_start", charges_to_start );
-    assign( obj, "charges_per_minute", charges_per_minute );
-    assign( obj, "time_mult", time_mult );
-    for( const std::string line : obj.get_array( "recipes" ) ) {
-        recipes.emplace( recipe_id( line ) );
-    }
-    for( const std::string line : obj.get_array( "subcategories" ) ) {
-        subcategories.emplace( line );
-    }
-    for( const std::string line : obj.get_array( "temporary_tools" ) ) {
-        temporary_tools.emplace( line );
-    }
-}
-
-static bool multicooker_hallu( player &p )
-{
-    p.moves -= to_moves<int>( 2_seconds );
-    const int random_hallu = rng( 1, 7 );
-    switch( random_hallu ) {
-
-        case 1:
-            add_msg( m_info, _( "And when you gaze long into a screen, the screen also gazes into you." ) );
-            return true;
-
-        case 2:
-            add_msg( m_bad, _( "The multi-cooker boiled your head!" ) );
-            return true;
-
-        case 3:
-            add_msg( m_info, _( "The characters on the screen display an obscene joke.  Strange humor." ) );
-            return true;
-
-        case 4:
-            //~ Single-spaced & lowercase are intentional, conveying hurried speech-KA101
-            add_msg( m_warning, _( "Are you sure?!  the multi-cooker wants to poison your food!" ) );
-            return true;
-
-        case 5:
-            add_msg( m_info,
-                     _( "The multi-cooker argues with you about the taste preferences.  You don't want to deal with it." ) );
-            return true;
-
-        case 6:
-            if( !one_in( 5 ) ) {
-                add_msg( m_warning, _( "The multi-cooker runs away!" ) );
-                if( monster *const m = g->place_critter_around( mon_hallu_multicooker, p.bub_pos(), 1 ) ) {
-                    m->hallucination = true;
-                    m->add_effect( effect_run, 100_turns );
-                }
-            } else {
-                p.add_msg_if_player( m_info, _( "You're surrounded by aggressive multi-cookers!" ) );
-
-                for( const tripoint_bub_ms &pn : g->m.points_in_radius( p.bub_pos(), 1 ) ) {
-                    if( monster *const m = g->place_critter_at( mon_hallu_multicooker, pn ) ) {
-                        m->hallucination = true;
-                    }
-                }
-            }
-            return true;
-
-        default:
-            return false;
-    }
-
-}
-
-int multicooker_iuse::use( player &p, item &it, bool t, const tripoint_bub_ms &pos ) const
-{
-    if( t ) {
-        if( !it.units_sufficient( p, charges_per_minute ) ) {
-            for( detached_ptr<item> &item : it.remove_components() ) {
-                get_map().add_item_or_charges( pos, std::move( item ) );
-            }
-            it.deactivate();
-            it.erase_var( "RESULT" );
-            it.erase_var( "COOKTIME" );
-            it.erase_var( "BATCHCOUNT" );
-            it.erase_var( "RECIPE" );
-            return 0;
-        }
-
-        int cooktime = it.get_var( "COOKTIME", -1 );
-        cooktime -= 100;
-
-        if( cooktime <= 0 && it.get_var( "RESULT" ) != "" ) {
-            it.deactivate();
-            it.erase_var( "COOKTIME" );
-
-            //mirroring a lot of behavior in complete_craft except for set_kcal_mult
-            //you dont get kcal benifits from your cooking skill because you didnt actually craft the item
-
-            std::vector<detached_ptr<item>> used = it.remove_components();
-            std::vector<item *> used_items;
-            used_items.reserve( used.size() );
-            for( detached_ptr<item> &it : used ) {
-                used_items.push_back( &*it );
-            }
-
-            auto crafted_item = item::spawn( it.get_var( "RESULT" ), calendar::turn, it.get_var( "BATCHCOUNT",
-                                             1 ) );
-
-            //basically just a copy past of inherit_flags() to well... inherit flags
-            //cant use the existing method as it requires passing a recipe and we dont have that
-            for( const item * const &item : used_items ) {
-                for( const flag_id &f : item->get_flags() ) {
-                    if( f->craft_inherit() ) {
-                        crafted_item->set_flag( f );
-                    }
-                }
-                for( const flag_id &f : item->type->get_flags() ) {
-                    if( f->craft_inherit() ) {
-                        crafted_item->set_flag( f );
-                    }
-                }
-                if( item->has_flag( flag_HIDDEN_POISON ) ) {
-                    crafted_item->poison = item->poison;
-                }
-            }
-
-            if( crafted_item->is_food() && !( crafted_item->has_flag( flag_NUTRIENT_OVERRIDE ) ) ) {
-                set_components( *crafted_item, used_items, it.get_var( "BATCHCOUNT", 1 ), 0 );
-            }
-
-            const auto relative_rot = highest_component_relative_rot( used_items );
-
-            if( crafted_item->goes_bad() ) {
-                crafted_item->set_relative_rot( relative_rot );
-            }
-
-            // mirror complete_craft ammo behavior
-            // just in case someone wanted to make a gun with a multicooker...
-            if( !crafted_item->ammo_remaining() ) {
-                crafted_item->ammo_unset();
-            }
-            if( crafted_item->has_flag( flag_id( "CRAFT_WITH_FULL_MAG" ) ) ) {
-                crafted_item->ammo_set( crafted_item->ammo_default(), crafted_item->ammo_capacity() );
-            }
-
-            //finally insert our crafted item to be removed by the player later on
-            it.put_in( std::move( crafted_item ) );
-            it.erase_var( "BATCHCOUNT" );
-            it.erase_var( "RESULT" );
-
-            //sounds::sound( pos, 8, sounds::sound_t::alarm, _( "ding!" ), true, "misc", "ding" );
-            sound_event se;
-            se.origin = pos;
-            se.volume = 50;
-            se.category = sounds::sound_t::alarm;
-            se.description = _( "ding!" );
-            se.id = "misc";
-            se.variant = "ding";
-            sounds::sound( se );
-
-            return 0;
-        } else {
-            if( action_time_scale::once_every_this_tick( 1_minutes ) ) {
-                it.ammo_consume( charges_per_minute, pos );
-            }
-            it.set_var( "COOKTIME", cooktime );
-            return 0;
-        }
-    } else {
-        enum {
-            mc_start, mc_stop, mc_take, mc_upgrade
-        };
-
-        if( p.is_underwater() ) {
-            p.add_msg_if_player( m_info, _( "You can't do that while underwater." ) );
-            return 0;
-        }
-
-        if( do_hallu && ( p.has_effect( effect_hallu ) || p.has_effect( effect_visuals ) ) ) {
-            if( multicooker_hallu( p ) ) {
-                return 0;
-            }
-        }
-
-        uilist menu;
-        menu.text = _( "Choose option:" );
-
-        item *dish_it = it.contents.get_item_with(
-        []( const item & it ) {
-            return !( it.is_toolmod() || it.is_magazine() );
-        } );
-
-        if( it.is_active() ) {
-            menu.addentry( mc_stop, true, 's', _( "Stop crafting" ) );
-        } else {
-
-            if( dish_it == nullptr ) {
-                if( it.ammo_remaining() < charges_to_start ) {
-                    p.add_msg_if_player( _( "Batteries are low." ) );
-                    return 0;
-                }
-                menu.addentry( mc_start, true, 's', _( "Start crafting " ) );
-            } else {
-                menu.addentry( mc_take, true, 't', _( "Remove Product" ) );
-            }
-        }
-
-        menu.query();
-        int choice = menu.ret;
-
-        if( choice < 0 ) {
-            return 0;
-        }
-
-        if( mc_stop == choice ) {
-            if( query_yn( _( "Really stop?" ) ) ) {
-                //if user cancels craft just dump the crafts components on the ground
-                for( detached_ptr<item> &item : it.remove_components() ) {
-                    get_map().add_item_or_charges( pos, std::move( item ) );
-                }
-                it.deactivate();
-                it.erase_var( "RESULT" );
-                it.erase_var( "COOKTIME" );
-                it.erase_var( "BATCHCOUNT" );
-                it.erase_var( "RECIPE" );
-            }
-            return 0;
-        }
-
-        if( mc_take == choice ) {
-
-            const auto dish_name = dish_it->tname( dish_it->charges, false );
-            if( dish_it->made_of( LIQUID ) &&
-                !p.check_eligible_containers_for_crafting( *recipe_id( it.get_var( "RECIPE" ) ), 1 ) ) {
-                p.add_msg_if_player( m_info, _( "You don't have a suitable container to store your %s." ),
-                                     dish_name );
-                return 0;
-            }
-            detached_ptr<item> dish = it.remove_item( *dish_it );
-            if( dish->made_of( LIQUID ) ) {
-                liquid_handler::handle_all_liquid( std::move( dish ), PICKUP_RANGE );
-            } else {
-                p.i_add( std::move( dish ) );
-            }
-
-            it.erase_var( "RECIPE" );
-            p.add_msg_if_player( m_good, _( "You got the %s from the %s." ),
-                                 dish_name, it.tname() );
-
-            return 0;
-        }
-
-        if( mc_start == choice ) {
-            uilist dmenu;
-            dmenu.text = _( "Choose desired recipe:" );
-
-            std::vector<const recipe *> dishes;
-
-            inventory crafting_inv = g->u.crafting_inventory();
-
-            const time_point bday = calendar::start_of_cataclysm;
-            for( const std::string &item : temporary_tools ) {
-                crafting_inv.add_item( *item::spawn_temporary( item, bday ), false );
-            }
-            crafting_inv.update_quality_cache();
-
-            int counter = 0;
-
-            for( const auto &r : g->u.get_learned_recipes() ) {
-                if( subcategories.contains( r->subcategory ) || recipes.contains( r->ident() ) ) {
-                    dishes.push_back( r );
-                    const bool can_make = r->deduped_requirements().can_make_with_inventory(
-                                              crafting_inv, r->get_component_filter() );
-                    dmenu.addentry( counter++, can_make, -1, string_format( _( "%s (%1.f charges)" ), r->result_name(),
-                                    r->time * time_mult / 6000 * charges_per_minute + charges_to_start ) );
-                }
-            }
-
-            dmenu.query();
-
-            int choice = dmenu.ret;
-
-            if( choice < 0 ) {
-
-                if( choice == -1024 ) {
-                    p.add_msg_if_player( m_warning,
-                                         _( "You don't know of anything you could craft with this." ) );
-                }
-
-                return 0;
-            } else {
-                const recipe *meal = dishes[choice];
-
-                uilist batchmenu;
-                batchmenu.text = _( "Choose batch count:" );
-                int counter = 0;
-
-                for( int i = 1; i < 51; i++ ) {
-                    const bool can_make = meal->deduped_requirements().can_make_with_inventory(
-                                              crafting_inv, meal->get_component_filter(), i );
-                    batchmenu.addentry( counter++, can_make, -1, string_format( _( "%s batches (%1.f charges)" ), i,
-                                        meal->batch_time( i, 1, 0 ) * time_mult / 6000 * charges_per_minute + charges_to_start ) );
-                }
-
-                batchmenu.query();
-
-                int batchcount = batchmenu.ret;
-
-                if( batchcount < 0 ) {
-                    return 0;
-                }
-                batchcount++;
-
-                int mealtime = meal->batch_time( batchcount, 1, 0 ) * time_mult;
-                int all_charges = mealtime / 6000 * charges_per_minute + charges_to_start;
-
-                if( it.ammo_remaining() < all_charges ) {
-
-                    p.add_msg_if_player( m_warning,
-                                         _( "The %s needs %d charges to create this." ),
-                                         it.tname(), all_charges );
-
-                    return 0;
-                }
-
-                const auto filter = is_crafting_component;
-                const requirement_data *reqs =
-                    meal->deduped_requirements().select_alternative( p, crafting_inv, filter, batchcount );
-                if( !reqs ) {
-                    return 0;
-                }
-
-                //add recipe compontents to the multicooker, because we need to reference them later when the item is actually crafted
-                //yes this is a bit weird but its the sanest method to do this
-                for( detached_ptr<item> &item : crafting::consume_requirements( p, { {}, {}, ( *reqs * batchcount ).get_components() } ) ) {
-                    it.add_component( std::move( item ) );
-                }
-
-                it.set_var( "RECIPE", meal->ident().str() );
-                it.set_var( "RESULT", meal->result().str() );
-                it.set_var( "COOKTIME", mealtime );
-                it.set_var( "BATCHCOUNT", meal->makes_amount() * batchcount );
-
-                p.add_msg_if_player( m_good,
-                                     _( "The %s begins to hum." ), it.tname() );
-                it.activate();
-
-                return charges_to_start;
-            }
-        }
-    }
-
-    return 0;
-}
-
-std::unique_ptr<iuse_actor> multicooker_iuse::clone() const
-{
-    return std::make_unique<multicooker_iuse>( *this );
 }
 
 std::unique_ptr<iuse_actor> iuse_dimension_travel::clone() const

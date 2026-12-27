@@ -70,6 +70,7 @@ for _, uses in ipairs({
   require("lua/iuse/mutagens"),
   require("lua/iuse/tile_work"),
   require("lua/iuse/flowerpots"),
+  require("lua/iuse/multicooker"),
   require("lua/iuse/traps"),
   require("lua/iuse/gadgets"),
   require("lua/iuse/furniture_timers"),

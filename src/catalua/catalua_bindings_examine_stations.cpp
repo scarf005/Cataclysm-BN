@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "bionics.h"
 #include "catalua/catalua_impl.h"
+#include "catalua/lua_items.h"
 #include "catalua/lua_options.h"
 #include "catalua_bindings.h"
 #include "catalua_bindings_game_internal.h"
@@ -12,6 +13,7 @@
 #include "color.h"
 #include "craft/consume_requirements.h"
 #include "craft/recipe_dictionary.h"
+#include "crafting.h"
 #include "flag.h"
 #include "fluid_grid.h"
 #include "game.h"
@@ -42,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -174,10 +177,10 @@ auto connect_power_link(const tripoint_bub_ms& pos, const sol::table& opts) -> v
         });
 }
 
-/// The crafting inventory of a character, with the tools of some furniture as if they were at hand.
-auto crafting_inventory_with(Character& who, const furn_id& furn) -> inventory {
+/// The crafting inventory of a character, with temporary tools as if they were at hand.
+auto crafting_inventory_with(Character& who, const std::set<itype_id>& tools) -> inventory {
     auto at_hand = inventory(who.crafting_inventory());
-    for (const auto& tool : furn->crafting_pseudo_items) {
+    for (const auto& tool : tools) {
         at_hand.add_item(*item::spawn_temporary(tool, calendar::start_of_cataclysm), false);
     }
     at_hand.update_quality_cache();
@@ -191,7 +194,8 @@ struct recipe_batch {
 };
 
 auto read_recipe_batch(const std::string& function, const sol::table& opts) -> recipe_batch {
-    static constexpr auto known = std::to_array<std::string_view>({"recipe", "inventory", "batch"});
+    static constexpr auto known = std::to_array<std::string_view>(
+        {"recipe", "inventory", "batch", "store_in"});
     cata::reject_unknown_options(function, opts, known);
     return {
         .rec = opts.get<recipe_id>("recipe"),
@@ -212,7 +216,11 @@ auto use_recipe_components(Character& who, const sol::table& opts) -> bool {
     const auto* const chosen = work.rec->deduped_requirements().select_alternative(
         who, *work.at_hand, is_crafting_component, work.batch);
     if (!chosen) { return false; }
-    crafting::consume_requirements(who, {{}, {}, (*chosen * work.batch).get_components()});
+    auto used =
+        crafting::consume_requirements(who, {{}, {}, (*chosen * work.batch).get_components()});
+    if (auto target = opts.get<sol::optional<item&>>("store_in")) {
+        for (auto& part : used) { target->add_component(std::move(part)); }
+    }
     return true;
 }
 
@@ -399,10 +407,46 @@ auto reg_game_api_examine_stations(luna::userlib& lib) -> void {
             return who.check_eligible_containers_for_crafting(*rec, 1);
         });
     DOC("The crafting inventory of a character with the tools that some furniture stands in for.");
-    luna::set_fx(lib, "get_crafting_inventory_with", &crafting_inventory_with);
+    luna::set_fx(lib, "get_crafting_inventory_with", [](Character& who, const furn_id& furn) {
+        return crafting_inventory_with(who, furn->crafting_pseudo_items);
+    });
+    DOC("The crafting inventory including a list of temporary tool types.");
+    DOC_PARAMS("who: Character", "tools: ItypeId[]");
+    luna::set_fx(
+        lib, "get_crafting_inventory_with_tools", [](Character& who, const sol::table& tools) {
+            auto types = std::set<itype_id>{};
+            for (auto i = std::size_t{1}; i <= tools.size(); ++i) {
+                types.insert(tools.get<itype_id>(i));
+            }
+            return crafting_inventory_with(who, types);
+        });
+    DOC("Removes an item's components, leaving its contents and magazine in place.");
+    DOC_RETURNS("Detached<Item>[]");
+    luna::set_fx(lib, "take_components", [](item& source, sol::this_state state) {
+        return cata::to_lua_items(state, source.remove_components());
+    });
+    DOC("Makes a result from stored components, inheriting flags, nutrients and rot without a skill bonus. Options: `result` (ItypeId) and `count`.");
+    luna::set_fx(lib, "craft_from_components", [](item& source, const sol::table& opts) {
+        static constexpr auto known = std::to_array<std::string_view>({"result", "count"});
+        cata::reject_unknown_options("gapi.craft_from_components", opts, known);
+        const auto count = opts.get<int>("count");
+        auto result = item::spawn(opts.get<itype_id>("result"), calendar::turn, count);
+        const auto used = source.get_components().as_vector();
+        result->inherit_flags(used, recipe{});
+        if (result->is_food() && !result->has_flag(flag_NUTRIENT_OVERRIDE)) {
+            set_components(*result, used, count, 0);
+        }
+        if (result->goes_bad()) { result->set_relative_rot(highest_component_relative_rot(used)); }
+        if (!result->ammo_remaining()) { result->ammo_unset(); }
+        if (result->has_flag(flag_id("CRAFT_WITH_FULL_MAG"))) {
+            result->ammo_set(result->ammo_default(), result->ammo_capacity());
+        }
+        source.remove_components();
+        return result;
+    });
     DOC("Whether an inventory has all that a recipe needs. Options: `recipe`, `inventory` and `batch`, 1 if left out.");
     luna::set_fx(lib, "can_make_recipe", &can_make_recipe);
-    DOC("Uses up the components of a recipe, but no tools. Asks the player which ones if there is a choice, and returns false if they cancel. Options as for `can_make_recipe`.");
+    DOC("Uses up the components of a recipe, but no tools. Asks the player which ones if there is a choice, and returns false if they cancel. Options as for `can_make_recipe`, with an optional item `store_in` that keeps the components.");
     luna::set_fx(lib, "use_recipe_components", &use_recipe_components);
 }
 
