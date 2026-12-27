@@ -194,6 +194,7 @@ public:
         maps.erase(repeated.begin(), repeated.end());
         for (auto* const om : maps) {
             locks_.push_back(group_access::lock(*om));
+            if (group_access::is_dirty(*om)) { borrowed_.push_back(om); }
             (!om->failed_to_load() && om->flush_store() ? owned_ : closed_).push_back(om);
         }
         for (auto* const om : taking_part) {
@@ -205,11 +206,10 @@ public:
         }
     }
 
-    /// Send what changed since. The server cannot lose an overmap while the batch lives.
-    auto flush() const -> void {
-        if (!std::ranges::all_of(owned_, &overmap::flush_store)) {
-            throw std::runtime_error("the server lost an overmap during a horde request");
-        }
+    /// A signal keeps borrowed groups alive. A script may edit them again after the flush,
+    /// including on maps where no horde reacted.
+    auto keep_borrows() const -> void {
+        for (auto* const om : borrowed_) { group_access::invalidate(*om); }
     }
 
     auto is_dirty() const -> bool {
@@ -281,6 +281,7 @@ public:
     }
 
 private:
+    std::vector<overmap*> borrowed_;
     std::vector<overmap*> taking_part_;
     std::vector<overmap*> left_;
     std::vector<overmap*> owned_;
@@ -541,11 +542,13 @@ auto tell_legacy(const overmap& om) -> void {
 auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps)
     -> std::vector<overmap*> {
     if (!has_server_world()) { return maps; }
-    const auto batch = group_batch(
-        maps,
-        open_destinations(buffer, {.maps = maps, .reach = [](const mongroup& group) {
-                                       return std::optional(is_ordinary_horde(group) ? 1 : 0);
-                                   }}));
+    const auto gather = [&] {
+        const auto reach = [](const mongroup& group) {
+            return std::optional(is_ordinary_horde(group) ? 1 : 0);
+        };
+        return group_batch(maps, open_destinations(buffer, {.maps = maps, .reach = reach}));
+    };
+    auto batch = gather();
     if (batch.taking_part().empty()) { return batch.left(); }
 
     auto runs = script_runs(batch);
@@ -573,8 +576,13 @@ auto advance_hordes(overmapbuffer& buffer, const std::vector<overmap*>& maps)
     auto answer = ask("advance_hordes", params);
     while (answer.contains("undecided")) {
         const auto decisions = runs.decide(answer.at("undecided"));
-        // Another flush can reorder the groups that the keys count.
-        if (!decisions) { batch.flush(); }
+        if (!decisions) {
+            // A script may have added a group at a new border. Release the old locks
+            // before opening neighbours and take the new set in the usual order.
+            batch = group_batch({});
+            batch = gather();
+            params["unreadable"] = batch.unreadable();
+        }
         describe();
         params["decisions"] = decisions.value_or(json::object());
         answer = ask("advance_hordes", params);
@@ -634,6 +642,7 @@ auto change_groups(const std::vector<overmap*>& maps, const change& wanted)
     if (!batch.taking_part().empty()) {
         auto params = batch.params();
         params.update(wanted.params);
+        batch.keep_borrows();
         // Scripts can keep references to groups and their monsters across a
         // signal. Match the old values before writing any new targets.
         const auto answer = ask(wanted.method, params);

@@ -400,6 +400,26 @@ TEST_CASE("an unread broken overmap keeps a horde out", "[overmap][overmap_store
     CHECK(waiting.at(0).at(0).at("population") == 7);
 }
 
+/// A script can still edit a borrowed group after a noise that did not reach it.
+/// Saving must see that edit even without another lookup.
+TEST_CASE(
+    "a borrowed horde stays editable after a distant signal",
+    "[overmap][overmap_store][horde][save]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    const auto at = project_combine(world.home, tripoint_om_sm(100, 100, 0));
+    auto* const group = buffer.create_horde(make_horde({.at = at, .target = at}));
+    REQUIRE(group != nullptr);
+    buffer.signal_hordes(at + point(30, 0), 1);
+    REQUIRE(group->interest == 100);
+    group->set_interest(77);
+    save_all();
+    reopen();
+    const auto found = buffer.groups_at(at);
+    REQUIRE(found.size() == 1);
+    CHECK(found.front()->interest == 77);
+}
+
 /// Even identical hordes on the same square can react differently to one sound. Match each
 /// borrowed group to the corresponding roll in the server's bin, including an unchanged first one.
 TEST_CASE("a signal can turn only the second identical horde", "[overmap][overmap_store][horde]") {
@@ -615,6 +635,32 @@ TEST_CASE("the store asks horde scripts for a target", "[overmap][overmap_store]
     CHECK(scripted->at(0).at("target") == nlohmann::json{target.x(), target.y(), target.z()});
 }
 
+/// A script can add groups that reach a new overmap during a move. Load the saved
+/// neighbour before sending the changed groups, and run the callback only once.
+TEST_CASE(
+    "a horde script reaches a saved neighbour", "[overmap][overmap_store][horde][lua][save]") {
+    const auto world = horde_world();
+    auto& buffer = world.buffer();
+    save_empty(world.east);
+    const auto at = project_combine(world.home, tripoint_om_sm(60, 60, 0));
+    auto runs = 0;
+    const auto scripts = scripted_hordes("spread", [&](sol::table params) {
+        ++runs;
+        params["results"].get<sol::table>()["target"] = at + point(20, 0);
+        auto wide = mongroup(mongroup_id("GROUP_ZOMBIE"), world.edge - point(1, 0), 2, 90);
+        wide.diffuse = true;
+        buffer.create_horde(wide);
+    });
+    REQUIRE(buffer.create_horde(make_horde({.at = at, .target = at, .behaviour = "spread"}))
+            != nullptr);
+    buffer.move_hordes();
+    CHECK(runs == 1);
+    REQUIRE(buffer.groups_at(world.beyond).size() == 1);
+    save_all();
+    reopen();
+    REQUIRE(buffer.groups_at(world.beyond).size() == 1);
+}
+
 /// A horde script makes a noise, which another request to the server answers while the first one
 /// waits. The hordes that heard it are due no longer or have other keys. The advance must go on,
 /// run the script once for each horde and keep what it changed in the group.
@@ -737,6 +783,7 @@ TEST_CASE("hordes refuse to change during a save", "[overmap][overmap_store][hor
     active.start_save_tx();
     const auto abort = on_out_of_scope([&] { active.rollback_save_tx(); });
     const auto refused = Catch::Contains("while a save is open");
+    CHECK_THROWS_WITH(buffer.create_horde(make_horde({.at = at, .target = at})), refused);
     CHECK_THROWS_WITH(buffer.signal_hordes(at, 9), refused);
     CHECK_THROWS_WITH(buffer.move_hordes(), refused);
     CHECK_THROWS_WITH(buffer.signal_nemesis(at), refused);

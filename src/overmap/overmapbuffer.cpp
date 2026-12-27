@@ -65,6 +65,7 @@
 #include <optional>
 #include <queue>
 #include <ranges>
+#include <stdexcept>
 #include <vector>
 
 class map_extra;
@@ -546,6 +547,9 @@ void overmapbuffer::remove_nemesis() {
 }
 
 auto overmapbuffer::create_horde(const mongroup& group) -> mongroup* {
+    if (overmap_store::session() && g->get_active_world()->is_save_tx_active()) {
+        throw std::runtime_error("hordes cannot change while a save is open");
+    }
     const auto proj = project_remain<coords::om>(group.abs_pos);
 
     overmap& om = get(proj.quotient);
