@@ -32,6 +32,12 @@ struct deployment {
 /// The order that this NPC still follows. Nothing if another order replaced it.
 auto current(const npc& who) -> std::optional<deployment>;
 
+/// Also published with squad status so one busy follower need not block a group request.
+auto unavailable(const npc& who) -> std::optional<std::string>;
+
+/// Replaces deployed members' destinations with their exact current positions.
+auto hold(const std::vector<npc*>& members) -> std::expected<void, std::string>;
+
 /// Drafts each member in place, without assigning another destination.
 auto draft(const std::vector<npc*>& members) -> std::expected<void, std::string>;
 

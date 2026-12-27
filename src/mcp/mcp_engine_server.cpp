@@ -238,7 +238,13 @@ auto squad_status(const bool ready) -> std::string {
                 {"current_task", std::move(task)},
                 {"reason", std::move(reason)},
             });
-            if (deployment) { members.back()["deployment"] = std::move(*deployment); }
+            const auto why = squad_deploy::unavailable(*member);
+            if (deployment) {
+                members.back()["deployment"] = std::move(*deployment);
+                members.back()["can_hold"] = !why;
+            } else if (why) {
+                members.back()["draft_blocked"] = *why;
+            }
         }
     }
     return engine_client::to_wire(squad_json{{"members", std::move(members)}});
@@ -373,7 +379,7 @@ auto squad_order(const std::string_view params) -> bool {
 }
 
 /// The parameters of `exp.squad.deploy`.
-enum class squad_action { draft, deploy, release };
+enum class squad_action { draft, hold, deploy, release };
 
 struct deploy_request {
     squad_action action;
@@ -395,16 +401,19 @@ auto decode_deploy_request(const std::string_view params) -> std::optional<deplo
     }
     const auto deploys = args.at("action") == "deploy";
     const auto drafts = args.at("action") == "draft";
-    if ((!deploys && !drafts && args.at("action") != "release")
+    const auto holds = args.at("action") == "hold";
+    if ((!deploys && !drafts && !holds && args.at("action") != "release")
         || args.contains("target") != deploys || !args.contains("npc_ids")
         || !args.at("npc_ids").is_array() || args.at("npc_ids").empty()) {
         return std::nullopt;
     }
     constexpr auto any = std::numeric_limits<int>{};
     auto result = deploy_request{
-        .action = deploys ? squad_action::deploy
-                : drafts  ? squad_action::draft
-                          : squad_action::release,
+        .action =
+            deploys  ? squad_action::deploy
+            : holds  ? squad_action::hold
+            : drafts ? squad_action::draft
+                     : squad_action::release,
         .epoch = args.at("epoch").get<std::string>(),
         .revision = args.at("revision").get<std::string>()};
     for (const auto& id : args.at("npc_ids")) {
@@ -443,6 +452,7 @@ auto squad_deployment(const deploy_request& request) -> std::expected<void, std:
         }
         members.push_back(*found);
     }
+    if (request.action == squad_action::hold) { return squad_deploy::hold(members); }
     if (request.action == squad_action::draft) { return squad_deploy::draft(members); }
     if (request.action == squad_action::release) { return squad_deploy::release(members); }
     if (request.dimension != g->m.get_bound_dimension().str()) {

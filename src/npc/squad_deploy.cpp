@@ -266,11 +266,41 @@ auto squad_deploy::current(const npc& who) -> std::optional<deployment> {
     return deployment{.target = order->target, .state = progress::moving, .detail = {}};
 }
 
-auto squad_deploy::draft(const std::vector<npc*>& members) -> std::expected<void, std::string> {
+auto squad_deploy::unavailable(const npc& who) -> std::optional<std::string> {
+    if (const auto problem = problem_of(who)) { return problem; }
+    if (!current(who)) {
+        for (const auto& other : g->all_npcs()) {
+            const auto post = current(other);
+            if (post && post->target == who.abs_pos()) {
+                return string_format(_("%s already has that post."), other.name);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+auto post_in_place(const std::vector<npc*>& members, const bool holding)
+    -> std::expected<void, std::string> {
     for (const auto* who : members) {
         if (const auto problem = problem_of(*who)) { return std::unexpected(*problem); }
-        if (current(*who)) {
+        const auto drafted = squad_deploy::current(*who).has_value();
+        if (holding && !drafted) {
+            return std::unexpected(string_format(_("%s is not deployed."), who->name));
+        }
+        if (!holding && drafted) {
             return std::unexpected(string_format(_("%s is already drafted."), who->name));
+        }
+    }
+    for (const auto& other : g->all_npcs()) {
+        if (std::ranges::contains(members, &other)) { continue; }
+        if (const auto post = squad_deploy::current(other)) {
+            for (const auto* who : members) {
+                if (who->abs_pos() == post->target) {
+                    return std::unexpected(
+                        string_format(_("%s already has that post."), other.name));
+                }
+            }
         }
     }
     const auto rules = active_policy();
@@ -284,6 +314,16 @@ auto squad_deploy::draft(const std::vector<npc*>& members) -> std::expected<void
         };
     }
     return {};
+}
+
+} // namespace
+
+auto squad_deploy::draft(const std::vector<npc*>& members) -> std::expected<void, std::string> {
+    return post_in_place(members, false);
+}
+
+auto squad_deploy::hold(const std::vector<npc*>& members) -> std::expected<void, std::string> {
+    return post_in_place(members, true);
 }
 
 auto squad_deploy::deploy(const std::vector<npc*>& members, const tripoint_abs_ms& spot)

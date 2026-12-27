@@ -1039,6 +1039,40 @@ struct squad_scene {
 };
 } // namespace
 
+TEST_CASE(
+    "holding keeps the exact square and reports unavailable followers", "[mcp][squad_deploy]") {
+    auto scene = squad_scene{};
+    auto& member = *scene.members.front();
+    const auto id = member.getID().get_value();
+    const auto here = member.abs_pos();
+    const auto hold = nlohmann::json{{"action", "hold"}, {"npc_ids", {id}}};
+    REQUIRE(scene.send(hold).contains("error"));
+    scene.members.back()->goto_to_this_pos = here;
+    const auto result = scene.send({{"action", "draft"}, {"npc_ids", {id}}});
+    const auto& rows = result.at("result").at("members");
+    REQUIRE(rows.size() == 2);
+    for (const auto& row : rows) {
+        CHECK(row.contains("draft_blocked") == (row.at("npc_id") != id));
+    }
+    scene.members.back()->goto_to_this_pos.reset();
+    REQUIRE(scene.deploy(scene.center + point_rel_ms(5, 0)).contains("result"));
+    const auto before = member.deployment->target;
+    auto& other = *scene.members.back();
+    const auto previous = other.deployment->target;
+    other.deployment->target = here;
+    const auto prior = member.deployment;
+    member.deployment.reset();
+    CHECK(squad_deploy::unavailable(member).has_value());
+    member.deployment = prior;
+    CHECK(scene.send(hold).contains("error"));
+    CHECK(member.deployment->target == before);
+    other.deployment->target = previous;
+    g->m.ter_set(member.bub_pos(), ter_id("t_door_o"));
+    REQUIRE(scene.send(hold).contains("result"));
+    CHECK(member.deployment->target == here);
+    CHECK(other.deployment->target == previous);
+}
+
 TEST_CASE("drafting in place disables autonomous movement until release", "[mcp][squad_deploy]") {
     auto scene = squad_scene{};
     auto& member = *scene.members.front();
