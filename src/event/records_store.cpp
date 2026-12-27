@@ -28,6 +28,11 @@ struct holder {
 };
 auto held = std::optional<holder>{};
 
+/// A set belongs to one character save. A deferral lasts until the server finishes a
+/// transaction, even if the first world.begin fails.
+enum class stage { clean, ready, saving, deferred };
+auto pending = stage::clean;
+
 /// Nothing if no server can keep files of this game.
 auto present() -> std::optional<holder> {
     return overmap_store::session().transform([](const std::uint64_t session) {
@@ -43,6 +48,8 @@ auto ask(const std::string& method, json params) -> void {
 
 auto is_held() -> bool { return held && held == present(); }
 
+auto is_saved() -> bool { return is_held() && pending != stage::deferred; }
+
 auto open() -> bool {
     if (is_held()) { return true; }
     held.reset();
@@ -56,26 +63,48 @@ auto open() -> bool {
         return false;
     }
     held = now;
+    pending = stage::clean;
     return true;
 }
 
 auto set(const records::pieces& now) -> void {
-    if (!open()) { return; }
+    if (!open() || pending == stage::deferred) { return; }
     auto params = json{{"memorial", {{"log", now.log}, {"lines", now.lines}}}};
     // The server takes no empty diary. One that is left out stays as it is.
     if (!now.diary.empty()) { params["diary"] = now.diary; }
     ask("set", std::move(params));
+    pending = stage::ready;
+}
+
+auto begin_save() -> void {
+    if (!is_held()) { return; }
+    if (pending == stage::ready) {
+        pending = stage::saving;
+    } else if (pending == stage::saving) {
+        // No commit since the last begin, and no fresh set for this save (travel or death).
+        ask("unstage", json::object());
+        pending = stage::clean;
+    }
+}
+
+auto finish_save(const bool saved) -> void {
+    if (saved || pending == stage::deferred) { pending = stage::clean; }
+}
+
+auto defer() -> void {
+    if (!open()) { return; }
+    ask("defer", json::object());
+    pending = stage::deferred;
 }
 
 auto discard() -> void {
     if (!is_held()) { return; }
     try {
         ask("discard", json::object());
+        held.reset();
     } catch (const std::exception& err) {
         DebugLog(DL::Error, DC::Main) << "Could not discard the records: " << err.what();
-        return;
     }
-    held.reset();
 }
 
 auto rename(const std::string& from, const std::string& to) -> void {

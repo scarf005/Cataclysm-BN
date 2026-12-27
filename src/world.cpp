@@ -636,6 +636,9 @@ void world::start_save_tx()
     if( is_save_tx_active() ) {
         throw std::runtime_error( "Attempted to start a save transaction while one was already in progress" );
     }
+    if( opened_world == this ) {
+        records_store::begin_save();
+    }
     // Every save starts here: the player's, the one of travel and the one of a death.
     if( unread_land::stands_on() ) {
         throw std::runtime_error( unread_land::why_no_save() );
@@ -669,6 +672,9 @@ int64_t world::commit_save_tx()
         rollback_save_tx();
         throw;
     }
+    if( opened_world == this ) {
+        records_store::finish_save( true );
+    }
     const auto duration = now_in_ms() - save_tx_start_ts;
     save_tx_start_ts = 0;
     overmap_store::finish_save();
@@ -690,6 +696,9 @@ auto world::rollback_save_tx() -> void
     } catch( const std::exception &err ) {
         // The next save cannot start before the server gave this one up.
         dbg( DL::Error ) << "Unable to abandon a save: " << err.what();
+    }
+    if( opened_world == this ) {
+        records_store::finish_save( false );
     }
     save_tx_start_ts = 0;
     overmap_store::finish_save();

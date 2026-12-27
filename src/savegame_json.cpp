@@ -776,13 +776,11 @@ void Character::load( const JsonObject &data )
         on_item_wear( *w );
     }
 
-    if( data.has_array( "hp_cur" ) ) {
+    auto hp_cur = std::array<int, 6> {};
+    auto hp_max = std::array<int, 6> {};
+    if( data.read( "hp_cur", hp_cur, false ) && data.read( "hp_max", hp_max, false ) ) {
         set_anatomy( anatomy_id( "human_anatomy" ) );
         set_body();
-        std::array<int, 6> hp_cur;
-        data.read( "hp_cur", hp_cur );
-        std::array<int, 6> hp_max;
-        data.read( "hp_max", hp_max );
         set_part_hp_max( bodypart_id( "head" ), hp_max[0] );
         set_part_hp_cur( bodypart_id( "head" ), hp_cur[0] );
 

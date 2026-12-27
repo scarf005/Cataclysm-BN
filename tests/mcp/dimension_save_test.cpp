@@ -8,6 +8,8 @@
 #include "debug.h"
 #include "debug_log_capture.h"
 #include "dimension_info.h"
+#include "engine_client/calculation.h"
+#include "event/records_store.h"
 #include "filesystem.h"
 #include "fluid_grid.h"
 #include "fresh_world.h"
@@ -23,6 +25,7 @@
 #include "map/submap_load_manager.h"
 #include "map_helpers.h"
 #include "monster.h"
+#include "morale_types.h"
 #include "npc.h"
 #include "options.h"
 #include "options_helpers.h"
@@ -46,6 +49,7 @@
 #include <future>
 #include <iterator>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <ostream>
 #include <ranges>
 #include <sqlite3.h>
@@ -444,7 +448,9 @@ TEST_CASE("travel keeps what a power portal has at its other end", "[dimension][
 /// where they were, and the next travel goes through. Another program locks the database of a
 /// character who has a new discovery. The discovery must not reach the save with the failed
 /// travel, and must be in it after the good one.
-TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]") {
+TEST_CASE(
+    "a travel whose save fails puts everything back",
+    "[dimension][save][morale_store][records_store]") {
     clear_all_state();
     const auto two = two_dimensions();
     auto& here = get_map();
@@ -462,6 +468,8 @@ TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]")
         return text;
     };
     const auto before = saved_view();
+    player.add_morale(MORALE_FOOD_GOOD, 20, 100, 1_hours, 30_minutes);
+    REQUIRE(records_store::is_held());
     const auto spot = player.bub_pos();
     for (auto dx = -3; dx <= 3; ++dx) {
         for (auto dy = -3; dy <= 3; ++dy) {
@@ -504,6 +512,15 @@ TEST_CASE("a travel whose save fails puts everything back", "[dimension][save]")
     CHECK(g->critter_at<monster>(spot + point(-3, 0)) != nullptr);
     CHECK(home.seen(found));
     CHECK(saved_view() == before);
+    CHECK(records_store::is_held());
+    CHECK(player.get_morale(MORALE_FOOD_GOOD) == 20);
+    // A read sends the queued points only if the server owns this character again.
+    const auto mood = g->get_active_world()->request(
+        "morale_store.step",
+        {{"player", base64_encode(player.get_save_id())},
+         {"changes", nlohmann::json::array()},
+         {"save", true}});
+    CHECK(mood.result.at("mood").at("level").get<int>() == player.get_morale_level());
 
     REQUIRE(two.go(two.other));
     CHECK(saved_view() != before);

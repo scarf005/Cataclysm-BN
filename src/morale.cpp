@@ -1,7 +1,6 @@
 #include "morale.h"
 
 #include "avatar.h"
-#include "catalua/save_hook.h"
 #include "debug.h"
 #include "effect.h"
 #include "engine_client/calculation.h"
@@ -24,7 +23,6 @@
 #include <mutex>
 #include <ranges>
 #include <set>
-#include <stdexcept>
 #include <utility>
 
 using nlohmann::json;
@@ -187,19 +185,8 @@ auto player_morale::operator=( player_morale &&other ) noexcept -> player_morale
     return *this;
 }
 
-namespace
-{
-auto check_morale_change( const player_morale &mood ) -> void
-{
-    if( cata::in_save_hook() && morale_store::is_held( mood ) ) {
-        throw std::runtime_error( "avatar morale cannot change while a save is open" );
-    }
-}
-} // namespace
-
 auto player_morale::change( json what ) -> void
 {
-    check_morale_change( *this );
     changes_.push_back( std::move( what ) );
     // Someone who was away for years catches up without a read, and a request has a longest size.
     if( changes_.size() >= 1000 ) { refresh(); }
@@ -295,8 +282,8 @@ auto player_morale::on_perceived_pain( int pain ) -> void
 {
     if( pain == pain_ ) { return; }
     checked_.clear();
-    change( {{"op", "pain"}, {"value", pain}} );
     pain_ = pain;
+    change( {{"op", "pain"}, {"value", pain}} );
 }
 
 auto player_morale::on_item_wear( const item &it ) -> void
@@ -341,7 +328,6 @@ auto player_morale::check( const morale_causes &causes ) -> bool
     auto text = what.dump( -1, ' ', false, json::error_handler_t::replace );
     // Nothing that this compares has changed since the last time.
     if( text == checked_ ) { return true; }
-    check_morale_change( *this );
     what["op"] = "check";
     changes_.push_back( std::move( what ) );
     const auto recovered = ask( json::object() ).at( "recovered" ).get<bool>();

@@ -3,7 +3,6 @@
 #include "avatar.h"
 #include "bionics.h"
 #include "calendar.h"
-#include "catalua/save_hook.h"
 #include "character_martial_arts.h"
 #include "debug.h"
 #include "effect.h"
@@ -14,7 +13,6 @@
 #include "event/event_bus.h"
 #include "event/kill_tracker.h"
 #include "event/record_texts.h"
-#include "event/records_store.h"
 #include "filesystem.h"
 #include "forked_process.h"
 #include "game.h"
@@ -59,7 +57,6 @@
 #include <ranges>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 #include <utility>
 
 namespace records {
@@ -249,9 +246,6 @@ auto open() -> void {
 
 auto note(json entry) -> void {
     if (!has_server()) { return; }
-    if (cata::in_save_hook() && records_store::is_held()) {
-        throw std::runtime_error("records cannot change while a save is open");
-    }
     auto& own = current();
     note_person();
     own.entries.push_back(std::move(entry));

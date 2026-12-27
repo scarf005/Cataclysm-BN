@@ -32,9 +32,7 @@ constexpr int LUA_API_VERSION = 2;
 
 #include "action_time_scale.h"
 #include "bionics.h"
-#include "cata_utility.h"
 #include "catalua_console.h"
-#include "catalua/save_hook.h"
 #include "catalua/catalua_coord.h"
 #include "catalua_hooks.h"
 #include "catalua/catalua_icallback_actor.h"
@@ -1518,17 +1516,8 @@ void lua_state_deleter::operator()( lua_state *state ) const
     delete state;
 }
 
-namespace
-{
-thread_local auto running_save_hook = false;
-} // namespace
-
-auto in_save_hook() -> bool { return running_save_hook; }
-
 void run_on_game_save_hooks( lua_state &state )
 {
-    const auto restore = restore_on_out_of_scope<bool>( running_save_hook );
-    running_save_hook = true;
     run_hooks( "on_game_save", nullptr, { .state = &state } );
 }
 

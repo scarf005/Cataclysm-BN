@@ -258,6 +258,7 @@ TEST_CASE(
     const auto old_scenario = restore_on_out_of_scope<const scenario*>(g->scen);
     g->scen = scenario::generic();
     auto source = avatar{};
+    source.recalc_hp();
     REQUIRE_FALSE(source.set_primary_weapon(item::spawn("pockknife")));
     auto points = points_left{};
     points.limit = points_left::TRANSFER;
@@ -267,13 +268,14 @@ TEST_CASE(
     auto saved = nlohmann::json::parse(out.str());
     auto& person = saved.at(1);
     auto loaded = avatar{};
-    const auto omitted = GENERATE(false, true);
-    CAPTURE(omitted);
-    if (omitted) {
+    SECTION("missing body") {
         person.erase("body");
         loaded.get_body().clear();
-    } else {
-        person["body"] = nlohmann::json::object();
+    }
+    SECTION("empty body") { person["body"] = nlohmann::json::object(); }
+    SECTION("incomplete legacy HP does not replace the saved body") {
+        person["hp_cur"] = {1, 2, 3, 4, 5, 6};
+        if (GENERATE(false, true)) { person["hp_max"] = {10}; }
     }
 
     auto text = std::istringstream(saved.dump());
@@ -282,6 +284,11 @@ TEST_CASE(
     loaded.read_template(reader, restored);
     CHECK(restored.limit == points_left::TRANSFER);
     CHECK(loaded.get_body().size() == source.get_body().size());
+    if (person.contains("hp_cur")) {
+        const auto arm = bodypart_str_id("arm_r");
+        CHECK(loaded.get_part_hp_cur(arm) == source.get_part_hp_cur(arm));
+        CHECK(loaded.get_part_hp_max(arm) == source.get_part_hp_max(arm));
+    }
     CHECK(loaded.primary_weapon().typeId() == itype_id("pockknife"));
 }
 

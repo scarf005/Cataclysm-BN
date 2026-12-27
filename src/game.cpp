@@ -540,7 +540,7 @@ static auto diary_file( const avatar &u ) -> std::string
 /// The server writes the files that it holds with the commit, from what it got before the save.
 static auto save_records( world &world ) -> bool
 {
-    if( records_store::is_held() ) {
+    if( records_store::is_saved() ) {
         return true;
     }
     const auto &now = records::saved();
@@ -4634,20 +4634,36 @@ bool game::save( bool quitting )
         return false;
     }
 
+    const auto hooks = cata::has_hooks( "on_game_save" );
+    const auto restore_stores = on_out_of_scope( [hooks] {
+        if( !hooks ) { return; }
+        for( const auto reopen : { records_store::open, morale_store::open } )
+        {
+            try {
+                reopen();
+            } catch( const std::exception &err ) {
+                DebugLog( DL::Error, DC::Main ) << "Could not reopen a character store: " << err.what();
+            }
+        }
+    } );
     try {
         // Queued squares can add notes, which the server does not take while a save is open.
         submap_loader.drain_lazy_loads();
         overmap_notes::write_unsaved();
-        records_store::set( records::save() );
-        morale_store::open();
+        if( hooks ) {
+            // A hook can change both stores indirectly, even by putting on clothes. The server
+            // freezes them at world.begin, so let save_player_data write their final values
+            // with the character this time. The hook still runs inside the transaction.
+            morale_store::suspend();
+            records_store::defer();
+        } else {
+            morale_store::open();
+            records_store::set( records::save() );
+        }
         world->start_save_tx();
-    } catch( const std::exception &err ) {
-        popup( _( "Failed to save game data: %s" ), err.what() );
-        return false;
-    }
-
-    try {
-        cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
+        if( hooks ) {
+            cata::run_on_game_save_hooks( *DynamicDataLoader::get_instance().lua );
+        }
         reset_save_ids( time( nullptr ), quitting );
         // Save the maps before the files that refer to their NPCs and missions.
         if( !save_maps() ||
