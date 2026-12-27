@@ -8,11 +8,14 @@
 #include "catalua_hooks.h"
 #include "catalua_luna_doc.h"
 #include "coordinates.h"
+#include "engine_client/engine_client_presentation.h"
+#include "explosion.h"
 #include "game.h"
 #include "item.h"
 #include "itype.h"
 #include "magic/magic.h"
 #include "magic/spellbook_callback.h"
+#include "map/field_type.h"
 #include "map/map.h"
 #include "map/submap_load_manager.h"
 #include "monster.h"
@@ -165,6 +168,14 @@ auto deploy_monster(item& it, const sol::table& opts) -> monster* {
 } // namespace
 
 auto cata::item_uses_map::reg_game_api(luna::userlib& lib) -> void {
+    luna::set_fx(lib, "emp_blast", &explosion_handler::emp_blast);
+    luna::set_fx(lib, "scrambler_blast", &explosion_handler::scrambler_blast);
+    luna::set_fx(lib, "flashbang_at", [](const tripoint_bub_ms& pos, bool immune) {
+        explosion_handler::flashbang(pos, immune, "explosion");
+    });
+    luna::set_fx(lib, "max_field_intensity", [](const field_type_str_id& id) {
+        return id.is_valid() ? id->get_max_intensity() : 0;
+    });
     DOC("Highlights these places on the overmap, and no others.");
     DOC_PARAMS("places: TripointAbsOmt[]");
     luna::set_fx(lib, "highlight_on_overmap", &highlight);
@@ -206,6 +217,23 @@ auto cata::item_uses_map::reg_methods(sol::state& lua) -> void {
     luna::set_fx(menu, "query_spells", &query_spells);
 
     auto it = lua.get<sol::usertype<item>>("Item");
+    DOC("Update the visible fuse timer for the client.");
+    luna::set_fx(it, "record_fuse", [](const item& bomb, const tripoint_bub_ms& pos) {
+        engine_client::presentation::record_activation(
+            {.at = pos, .lit = bomb, .turns = bomb.charges});
+    });
+    luna::set_fx(it, "activated_by_avatar", [](const item& bomb) {
+        return bomb.activated_by == &get_avatar();
+    });
+    DOC("Queue the full explosion from JSON, with its fragment effects and the original activator.");
+    DOC_PARAMS("opts: { pos: TripointBubMs, blast: ExplosionData }");
+    luna::set_fx(it, "detonate", [](const item& bomb, const sol::table& opts) {
+        const auto& blast = opts.get<const explosion_data&>("blast");
+        if (blast) {
+            explosion_handler::
+                explosion(opts.get<tripoint_bub_ms>("pos"), blast, bomb.activated_by);
+        }
+    });
     DOC("Initializes a monster from this item and runs spawn hooks before choosing its tile. Nil on invalid type, cancellation or failed placement.");
     DOC_PARAMS(
         "opts: { type: MonsterTypeId, no_drops: boolean, around: boolean, choose: fun(name: string): TripointBubMs? }");

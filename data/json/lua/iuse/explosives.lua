@@ -2,6 +2,7 @@
 
 require("lua/lib/methods")
 local helpers = require("lua/iuse/helpers")
+local read = require("lua/iuse/read_options")
 local one_in = helpers.one_in
 
 local fd_acid = FieldTypeId.new("fd_acid")
@@ -461,6 +462,106 @@ uses.DEBUG_GRENADE_ACT = {
       variant = params.item:get_type():str(),
     })
     go_off_when_run_down(params)
+  end,
+}
+
+---Collect the tiles before placing fields so that smoke cannot block its own spread.
+---@param params ItemUseParams
+local function gas_cloud(params)
+  local opts, pos, map = params.options, params.pos, gapi.get_map()
+  local field = opts.fields_type
+  if opts.fields_radius < 0 or not field or not field:is_valid() or field:is_null() then return end
+  local tiles = {}
+  local nearby = gapi.closest_points_first(pos, opts.fields_radius)
+  for _, tile in ipairs(nearby) do
+    if map:is_passable(tile) and (tile == pos or map:clear_path({ from = pos, to = tile, range = opts.fields_radius, cost_min = 1, cost_max = 100 })) then
+      tiles[#tiles + 1] = TripointBubMs.new(tile.x, tile.y, tile.z)
+    end
+  end
+  local maximum = opts.fields_max_intensity == 0 and gapi.max_field_intensity(field) or opts.fields_max_intensity
+  for _, tile in ipairs(tiles) do
+    map:add_field_at(tile, field:int_id(), gapi.rng(opts.fields_min_intensity, maximum), TimeDuration.from_turns(1))
+  end
+  -- The original condition also succeeds for any cloud while fd_incendiary exists.
+  if params.item:activated_by_avatar() and (field == fd_fire or fd_incendiary:is_valid()) then gapi.get_avatar():enjoy_fire() end
+end
+
+---@param params ItemUseParams
+local function detonate(params)
+  if params.item.charges ~= 0 then return end
+  local opts, pos, map = params.options, params.pos, gapi.get_map()
+  if opts.explosion then params.item:detonate({ pos = pos, blast = opts.explosion }) end
+  if opts.draw_explosion_radius >= 0 then
+    gapi.show_explosion({ pos = pos, radius = opts.draw_explosion_radius, color = opts.draw_explosion_color })
+  end
+  if opts.do_flashbang then gapi.flashbang_at(pos, opts.flashbang_player_immune) end
+  gas_cloud(params)
+  if opts.scrambler_blast_radius >= 0 then
+    for _, tile in ipairs(map:points_in_radius(pos, opts.scrambler_blast_radius)) do gapi.scrambler_blast(tile) end
+  end
+  if opts.emp_blast_radius >= 0 then
+    for _, tile in ipairs(map:points_in_radius(pos, opts.emp_blast_radius)) do gapi.emp_blast(tile) end
+  end
+end
+
+---@type IuseFunctionTable
+uses.explosion = {
+  read = function(given)
+    local opts = read.with_integer_defaults(given, {
+      draw_explosion_radius = -1, draw_explosion_color = "white",
+      do_flashbang = false, flashbang_player_immune = false,
+      fields_radius = -1, fields_min_intensity = 1, fields_max_intensity = 0,
+      emp_blast_radius = -1, scrambler_blast_radius = -1,
+      sound_msg = "", no_deactivate_msg = "",
+    })
+    if opts.fields_radius > 0 and not given.fields_type then error("missing fields_type", 0) end
+    if given.fields_type then opts.fields_type = FieldTypeId.new(given.fields_type) end
+    -- The engine parses both formats of explosion data and sound volumes, including legacy numbers.
+    if given.explosion ~= nil then opts.explosion = read.optional_table(given, "explosion") end
+    opts.sound_volume = given.sound_volume or -1
+    opts.relative, opts.proportional = given.relative, given.proportional
+    return opts
+  end,
+  check = function(params)
+    local field = params.options.fields_type
+    if field and not field:is_valid() then return "invalid field type " .. field:str() end
+  end,
+  use = function(params)
+    local user, item, opts = params.user, params.item, params.options
+    if item.charges > 0 then
+      if gapi.is_carrying(user, item) then
+        local custom = opts.no_deactivate_msg ~= ""
+        local text = custom and locale.gettext(opts.no_deactivate_msg) or locale.gettext("You've already set the %s's timer you might want to get away from it.")
+        user:tell({ kind = custom and MsgType.info or MsgType.warning, text = helpers.fill(text, item:full_name()) })
+      end
+      return 0
+    end
+    detonate(params)
+    return 1
+  end,
+  on_tick = function(params)
+    local opts = params.options
+    params.item:record_fuse(params.pos)
+    if opts.sound_volume >= 0 then
+      gapi.sound({
+        pos = params.pos, volume = opts.sound_volume .. " dB", category = "alarm", movement = true,
+        text = opts.sound_msg == "" and locale.gettext("Tick.") or locale.gettext(opts.sound_msg),
+        id = "misc", variant = "bomb_ticking",
+      })
+    end
+    detonate(params)
+  end,
+  info = function(params)
+    local opts, lines = params.options, {}
+    if opts.explosion and opts.explosion.damage > 0 then
+      lines[#lines + 1] = { category = "TOOL", text = locale.gettext("Blast damage at epicenter: "), value = opts.explosion.damage }
+      lines[#lines + 1] = { category = "TOOL", text = locale.gettext("Blast radius: "), value = math.modf(opts.explosion.radius) }
+    end
+    if opts.fragment_range then
+      lines[#lines + 1] = { category = "TOOL", text = locale.gettext("Shrapnel damage: "), value = opts.fragment_damage }
+      lines[#lines + 1] = { category = "TOOL", text = locale.gettext("Shrapnel range: "), value = opts.fragment_range }
+    end
+    return lines
   end,
 }
 

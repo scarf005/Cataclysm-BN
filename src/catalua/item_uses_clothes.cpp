@@ -3,15 +3,22 @@
 #include "catalua_bindings_utils.h"
 #include "catalua_luna_doc.h"
 #include "character.h"
+#include "character_functions.h"
 #include "flag.h"
+#include "game_inventory.h"
 #include "inventory.h"
 #include "item.h"
+#include "item/ammo.h"
 #include "item/clothing_mod.h"
 #include "item/material.h"
 #include "itype.h"
+#include "iuse_actor.h"
+#include "player.h"
 #include "type_id.h"
+#include "units/units_utility.h"
 
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -75,6 +82,41 @@ auto cata::item_uses_clothes::reg_methods(sol::state& lua) -> void {
     reg_item_methods(lua);
 
     auto character = lua.get<sol::usertype<Character>>("Character");
+    DOC("Ask for an item and stow it through the same inventory filter as the reload command.");
+    luna::set_fx(character, "fill_holster", [](Character& who, item& holder) {
+        const auto* use = holder.type->get_use("holster");
+        const auto* actor =
+            use ? dynamic_cast<const holster_actor*>(use->get_actor_ptr()) : nullptr;
+        if (!actor) { return false; }
+        auto& p = *who.as_player();
+        auto* chosen = game_menus::inv::holster(p, holder);
+        if (!chosen) { return false; }
+        actor->store(p, holder, chosen->detach());
+        return true;
+    });
+    DOC_PARAMS("opts: { holder: Item, index: integer, penalties: boolean, cost: integer }");
+    luna::set_fx(character, "draw_from_holster", [](Character& who, const sol::table& opts) {
+        auto& holder = opts.get<item&>("holder");
+        const auto items = holder.contents.all_items_top();
+        const auto index = opts.get<size_t>("index") - 1;
+        if (index < items.size()) {
+            character_funcs::try_wield_contents(
+                who, holder, items[index], opts.get<bool>("penalties"), opts.get<int>("cost"));
+        }
+    });
+    luna::set_fx(character, "fill_bandolier", [](Character& who, item& holder) {
+        const auto* use = holder.type->get_use("bandolier");
+        const auto* actor =
+            use ? dynamic_cast<const bandolier_actor*>(use->get_actor_ptr()) : nullptr;
+        return actor && actor->reload(*who.as_player(), holder);
+    });
+    DOC("Take the first stack out, restoring it to the holder if the transfer fails.");
+    luna::set_fx(character, "take_first_stack", [](Character& who, item& holder) {
+        if (holder.contents.empty()) { return false; }
+        return holder.contents.front().attempt_detach([&who](detached_ptr<item>&& stack) {
+            return who.i_add_or_drop(std::move(stack));
+        });
+    });
     DOC("Destroys an item that the character has. What was in it falls to the ground.");
     luna::set_fx(character, "remove_item_keep_contents", &remove_item_keep_contents);
 
@@ -98,6 +140,10 @@ auto cata::item_uses_clothes::reg_methods(sol::state& lua) -> void {
 }
 
 auto cata::item_uses_clothes::reg_game_api(luna::userlib& lib) -> void {
+    luna::set_fx(lib, "convert_volume", [](units::volume v) { return convert_volume(v.value()); });
+    luna::set_fx(lib, "ammo_name", [](const ammotype& id) {
+        return id.is_valid() ? id->name() : std::string{};
+    });
     DOC("Every clothing mod, such as a fur lining. `item` is the item type that it takes. Without "
         "`restricted`, it fits on all clothes. With `use_base_material`, it can take what repairs "
         "the clothes instead of `item`.");

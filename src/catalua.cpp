@@ -885,6 +885,12 @@ void reg_lua_icallback_actors( lua_state &state, Item_factory &ifactory )
                         add.operator()<set_transformed_iuse>();
                     } else if( key == "place_monster" ) {
                         add.operator()<place_monster_iuse>();
+                    } else if( key == "explosion" ) {
+                        add.operator()<explosion_iuse>();
+                    } else if( key == "holster" ) {
+                        add.operator()<holster_actor>();
+                    } else if( key == "bandolier" ) {
+                        add.operator()<bandolier_actor>();
                     } else if( key == "firestarter" ) {
                         add.operator()<firestarter_actor>();
                     } else {

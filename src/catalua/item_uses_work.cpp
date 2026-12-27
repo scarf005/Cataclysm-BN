@@ -1,5 +1,6 @@
 #include "catalua/item_uses_work.h"
 
+#include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "avatar_functions.h"
 #include "catalua/lua_options.h"
@@ -7,6 +8,8 @@
 #include "catalua_luna_doc.h"
 #include "character.h"
 #include "character_functions.h"
+#include "craft_command.h"
+#include "crafting.h"
 #include "engine_client/engine_client_presentation.h"
 #include "game.h"
 #include "hsv_color.h"
@@ -20,6 +23,7 @@
 #include "math/line.h"
 #include "player.h"
 #include "player_activity.h"
+#include "recipe.h"
 #include "requirements.h"
 #include "vehicle/veh_type.h"
 #include "vehicle/vehicle.h"
@@ -29,10 +33,12 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -164,6 +170,36 @@ auto finish_transform(Character& who, const sol::table& opts) -> void {
 
 auto reg_character_methods(sol::state& lua) -> void {
     auto ut = lua.get<sol::usertype<Character>>("Character");
+    luna::set_fx(ut, "can_continue_craft", [](Character& who, item& craft) {
+        return craft.is_craft() && craft.get_making().ident().is_valid()
+            && who.can_continue_craft(craft);
+    });
+    DOC("The result name if the recipe is missing even with books and nearby helpers.");
+    luna::set_fx(
+        ut, "missing_craft_recipe",
+        [](Character& who, const item& craft) -> std::optional<std::string> {
+            if (!craft.is_craft() || !craft.get_making().ident().is_valid()) {
+                return std::nullopt;
+            }
+            const auto& rec = craft.get_making();
+            if (who.has_recipe(
+                    &rec, who.crafting_inventory(), character_funcs::get_crafting_helpers(who))
+                == -1) {
+                return rec.result_name();
+            }
+            return std::nullopt;
+        });
+    DOC("Resume this craft with its saved progress, selected tools and prepaid charges.");
+    luna::set_fx(ut, "resume_craft", [](Character& who, item& craft) {
+        if (!craft.is_craft() || !craft.get_making().ident().is_valid()) { return; }
+        auto actor = std::make_unique<craft_activity_actor>(
+            &craft.get_making(), craft.charges, craft.get_counter(),
+            find_best_bench(who, craft).position, std::vector<comp_selection<item_comp>>{},
+            craft.get_cached_tool_selections(), craft.get_var("craft_tools_fully_prepaid", 0) == 1);
+        auto act = std::make_unique<player_activity>(std::move(actor));
+        act->targets.emplace_back(&craft);
+        who.assign_activity(std::move(act));
+    });
     luna::set_fx(ut, "can_interface_armor", &character_funcs::can_interface_armor);
     DOC("Names and levels of the tool qualities missing on the character and adjacent tiles.");
     DOC_PARAMS("needed: { id: string, amount: integer }[]");

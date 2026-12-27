@@ -1,10 +1,13 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "catch/catch.hpp"
+#include "craft/recipe_dictionary.h"
 #include "game_client/client_memory.h"
 #include "input.h"
 #include "item.h"
 #include "itype.h"
+#include "iuse.h"
+#include "map/field_type.h"
 #include "map/map.h"
 #include "map/mapdata.h"
 #include "map_helpers.h"
@@ -12,10 +15,14 @@
 #include "monster.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "recipe.h"
+#include "requirements.h"
 #include "state_helpers.h"
 #include "type_id.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -212,4 +219,105 @@ TEST_CASE("picking a lock uses the actual pick", "[iuse][lua][tile_work]") {
     REQUIRE(you.activity->get_tools().size() == 1);
     CHECK(&*you.activity->get_tools().front() == &pick);
     CHECK(you.activity->str_values.empty());
+}
+
+/// Activating a partly finished craft resumes that exact item and leaves its batch intact.
+TEST_CASE("CRAFT resumes the selected batch without consuming it", "[iuse][lua][lua_craft]") {
+    auto& you = start_state();
+    const auto& rec = recipe_id("sandwich_pb").obj();
+    you.learn_recipe(&rec);
+    you.set_mutation(trait_id("DEBUG_HS"));
+    auto& craft = you.i_add(
+        item::spawn(&rec, 2, std::vector<detached_ptr<item>>{}, std::vector<item_comp>{}));
+    craft.set_counter(1250000);
+    craft.set_var("craft_tools_fully_prepaid", 1);
+    REQUIRE_FALSE(you.invoke_item(&craft, "CRAFT"));
+    REQUIRE(you.has_activity(activity_id("ACT_CRAFT")));
+    REQUIRE(you.activity->targets.size() == 1);
+    CHECK(&*you.activity->targets.front() == &craft);
+    CHECK(craft.charges == 2);
+    CHECK(craft.get_counter() == 1250000);
+    CHECK(you.activity->get_progress_message(you).has_value());
+}
+
+/// Drawing a single weapon skips the menu. The same holster must still recognize it as a fit.
+TEST_CASE("drawing a holstered pistol transfers the original gun", "[iuse][lua][lua_holster]") {
+    auto& you = start_state();
+    auto& holster = give("holster");
+    auto gun = item::spawn("glock_19");
+    auto* original = &*gun;
+    REQUIRE(holster.can_holster(*original));
+    holster.put_in(std::move(gun));
+    auto lines = std::vector<iteminfo>{};
+    holster.get_use("holster")->dump_info(holster, lines);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[1].dValue == 1);
+    CHECK(lines[2].bLowerIsBetter);
+    CHECK_FALSE(lines[2].bNewLine);
+    CHECK_FALSE(you.invoke_item(&holster, "holster"));
+    REQUIRE(&you.primary_weapon() == original);
+    CHECK(holster.contents.empty());
+    CHECK(holster.can_holster(*original));
+}
+
+/// The bandolier menu must preserve ammo on cancel and transfer every charge on unload.
+TEST_CASE("a bandolier unloads its stack once", "[iuse][lua][lua_bandolier]") {
+    auto& you = start_state();
+    auto& belt = give("bandolier_pistol");
+    const auto ammo = itype_id("9mm");
+    belt.put_in(item::spawn(ammo, calendar::turn, 7));
+    auto lines = std::vector<iteminfo>{};
+    belt.get_use("bandolier")->dump_info(belt, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK_FALSE(lines[0].sFmt.empty());
+    CHECK(use({.tool = belt, .name = "bandolier"}) == 0);
+    REQUIRE_FALSE(belt.contents.empty());
+    CHECK(belt.contents.front().charges == 7);
+    you.set_mutation(trait_id("DEBUG_STORAGE"));
+    const auto screen = client_screen_test::screen_guard{};
+    auto reads = 0;
+    game_client::memory::set_input_provider([&](int) {
+        REQUIRE(++reads < 5);
+        return input_event(reads == 1 ? 'u' : KEY_ESCAPE, input_event_t::keyboard);
+    });
+    CHECK_FALSE(you.invoke_item(&belt, "bandolier"));
+    game_client::memory::set_input_provider({});
+    CHECK(belt.contents.empty());
+    CHECK(you.charges_of(ammo) == 7);
+}
+
+/// A lit gas grenade cannot be disarmed by using it. Its last tick fills only reachable tiles.
+TEST_CASE("a gas bomb waits for its fuse and stops at walls", "[iuse][lua][lua_explosion]") {
+    auto& you = start_state();
+    auto& bomb = give("gasbomb_makeshift_act");
+    auto& here = get_map();
+    const auto pos = you.bub_pos() + tripoint_rel_ms(10, 0, 0);
+    const auto wall = pos + point_east;
+    here.ter_set(wall, ter_id("t_wall"));
+    const auto gas = field_type_id("fd_toxic_gas");
+    bomb.charges = 1;
+    CHECK_FALSE(you.invoke_item(&bomb, "explosion"));
+    REQUIRE(bomb.charges == 1);
+    bomb.type->tick(you, bomb, pos);
+    CHECK(here.get_field_intensity(pos, gas) == 0);
+    bomb.charges = 0;
+    bomb.type->tick(you, bomb, pos);
+    CHECK(here.get_field_intensity(pos, gas) > 0);
+    CHECK(here.get_field_intensity(pos + point_west, gas) > 0);
+    CHECK(here.get_field_intensity(wall, gas) == 0);
+    CHECK(here.get_field_intensity(wall + point_east, gas) == 0);
+}
+
+/// The inventory still compares the damage and range of both blast and fragments numerically.
+TEST_CASE("grenade information keeps its fragment values", "[iuse][lua][lua_explosion]") {
+    auto& you = start_state();
+    auto& grenade = give("grenade_act");
+    auto lines = std::vector<iteminfo>{};
+    grenade.get_use("explosion")->dump_info(grenade, lines);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0].dValue == 70);
+    CHECK(lines[1].dValue == 2);
+    CHECK(lines[2].dValue == 60);
+    CHECK(lines[3].dValue == 7);
+    CHECK(you.has_item(grenade));
 }

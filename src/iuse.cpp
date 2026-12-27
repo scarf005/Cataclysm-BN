@@ -2,13 +2,10 @@
 #include "item/graffiti.h"
 
 #include "action_time_scale.h"
-#include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "character.h"
-#include "character_functions.h"
 #include "coordinates.h"
-#include "crafting.h"
 #include "creature.h"
 #include "debug.h"
 #include "enums.h"
@@ -16,8 +13,8 @@
 #include "fstream_utils.h"
 #include "game.h"
 #include "int_id.h"
-#include "inventory.h"
 #include "item.h"
+#include "item_factory.h"
 #include "itype.h"
 #include "map/map.h"
 #include "map/mapdata.h"
@@ -31,8 +28,6 @@
 #include "overmap/overmapbuffer.h"
 #include "player.h"
 #include "player_activity.h"
-#include "recipe.h"
-#include "requirements.h"
 #include "ret_val.h"
 #include "sounds.h"
 #include "utils/string_formatter.h"
@@ -42,7 +37,6 @@
 #include "text_snippets.h"
 #include "translations.h"
 #include "type_id.h"
-#include "visitable.h"
 
 #include <algorithm>
 #include <exception>
@@ -282,55 +276,9 @@ int item::contain_monster( const tripoint_bub_ms &target )
     return 0;
 }
 
-int iuse::craft( player *p, item *it, bool, const tripoint_bub_ms & )
+int iuse::craft( player *p, item *it, bool tick, const tripoint_bub_ms &pos )
 {
-    if( p->is_mounted() ) {
-        p->add_msg_if_player( m_info, _( "You cannot do that while mounted." ) );
-        return 0;
-    }
-
-    const std::string craft_name = it->tname();
-
-    if( !it->is_craft() ) {
-        debugmsg( "Attempted to start working on non craft '%s.'  Aborting.", craft_name );
-        return 0;
-    }
-
-    if( !p->can_continue_craft( *it ) ) {
-        return 0;
-    }
-    const recipe &rec = it->get_making();
-    if( p->has_recipe( &rec, p->crafting_inventory(),
-                       character_funcs::get_crafting_helpers( *p ) ) == -1 ) {
-        p->add_msg_player_or_npc(
-            _( "You don't know the recipe for the %s and can't continue crafting." ),
-            _( "<npcname> doesn't know the recipe for the %s and can't continue crafting." ),
-            rec.result_name() );
-        return 0;
-    }
-
-    bench_location best_bench = find_best_bench( *p, *it );
-    p->add_msg_player_or_npc(
-        pgettext( "in progress craft", "You start working on the %s." ),
-        pgettext( "in progress craft", "<npcname> starts working on the %s." ), craft_name );
-
-    {
-        const recipe &rec = it->get_making();
-        auto actor = std::make_unique<craft_activity_actor>(
-                         &rec,
-                         it->charges,
-                         it->get_counter(),
-                         best_bench.position,
-                         std::vector<comp_selection<item_comp>> {},
-                         it->get_cached_tool_selections(),
-                         it->get_var( "craft_tools_fully_prepaid", 0 ) == 1
-                     );
-        auto craft_activity = std::make_unique<player_activity>( std::move( actor ) );
-        craft_activity->targets.emplace_back( it );
-        p->assign_activity( std::move( craft_activity ) );
-    }
-
-    return 0;
+    return item_controller->usage_from_string( "CRAFT" ).call( *p, *it, tick, pos );
 }
 
 void use_function::dump_info( const item &it, std::vector<iteminfo> &dump ) const

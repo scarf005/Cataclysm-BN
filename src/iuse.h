@@ -46,8 +46,6 @@ int chop_moves( Character &ch, item &tool );
 void remove_radio_mod( item &it, player &p );
 
 
-using use_function_pointer = int ( * )( player *, item *, bool, const tripoint_bub_ms & );
-
 class iuse_actor
 {
     protected:
@@ -117,7 +115,6 @@ struct use_function {
 
     public:
         use_function() = default;
-        use_function( const std::string &type, use_function_pointer f );
         use_function( std::unique_ptr<iuse_actor> f ) : actor( std::move( f ) ) {}
 
         int call( player &, item &, bool, const tripoint_bub_ms & ) const;

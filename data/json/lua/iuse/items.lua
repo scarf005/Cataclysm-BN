@@ -856,4 +856,34 @@ items.MIND_SPLICER = function(params)
   return 0
 end
 
+---@param params ItemUseParams
+local function resume_craft(params)
+  local user, item = params.user, params.item
+  if user:is_kept_by_riding() then return 0 end
+  local name = item:full_name()
+  if not item:is_craft() then
+    gdebug.debugmsg(helpers.fill("Attempted to start working on non craft '%s.'  Aborting.", name))
+    return 0
+  end
+  if not user:can_continue_craft(item) then return 0 end
+  local missing = user:missing_craft_recipe(item)
+  if missing then
+    user:add_msg_player_or_npc(
+      MsgType.neutral,
+      helpers.fill(locale.gettext("You don't know the recipe for the %s and can't continue crafting."), missing),
+      helpers.fill(locale.gettext("<npcname> doesn't know the recipe for the %s and can't continue crafting."), missing)
+    )
+    return 0
+  end
+  user:add_msg_player_or_npc(
+    MsgType.neutral,
+    helpers.fill(locale.pgettext("in progress craft", "You start working on the %s."), name),
+    helpers.fill(locale.pgettext("in progress craft", "<npcname> starts working on the %s."), name)
+  )
+  user:resume_craft(item)
+  return 0
+end
+
+items.CRAFT = { use = resume_craft, on_tick = resume_craft }
+
 return items

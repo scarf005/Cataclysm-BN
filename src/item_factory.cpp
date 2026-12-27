@@ -957,33 +957,6 @@ Item_factory::Item_factory()
     init();
 }
 
-class iuse_function_wrapper : public iuse_actor
-{
-    private:
-        use_function_pointer cpp_function;
-    public:
-        iuse_function_wrapper( const std::string &type, const use_function_pointer f )
-            : iuse_actor( type ), cpp_function( f ) { }
-
-        ~iuse_function_wrapper() override = default;
-        int use( player &p, item &it, bool a, const tripoint_bub_ms &pos ) const override {
-            return ( *cpp_function )( &p, &it, a, pos );
-        }
-        std::unique_ptr<iuse_actor> clone() const override {
-            return std::make_unique<iuse_function_wrapper>( *this );
-        }
-
-        void load( const JsonObject & ) override {}
-};
-
-use_function::use_function( const std::string &type, const use_function_pointer f )
-    : use_function( std::make_unique<iuse_function_wrapper>( type, f ) ) {}
-
-void Item_factory::add_iuse( const std::string &type, const use_function_pointer f )
-{
-    iuse_function_list[ type ] = use_function( type, f );
-}
-
 void Item_factory::add_actor( std::unique_ptr<iuse_actor> ptr )
 {
     std::string type = ptr->type;
@@ -1025,12 +998,6 @@ void Item_factory::add_item_type( const itype &def )
 
 void Item_factory::init()
 {
-    add_iuse( "CRAFT", &iuse::craft );
-
-    add_actor( std::make_unique<bandolier_actor>() );
-    add_actor( std::make_unique<explosion_iuse>() );
-    add_actor( std::make_unique<holster_actor>() );
-
     // An empty dummy group, it will not spawn anything. However, it makes that item group
     // id valid, so it can be used all over the place without need to explicitly check for it.
     m_template_groups[item_group_id( "EMPTY_GROUP" )] = std::make_unique<Item_group>
