@@ -212,20 +212,6 @@ void print_colored_text( const catacurses::window &w, point p, nc_color &cur_col
                          const nc_color &base_color, const std::string &text,
                          report_color_error color_error = report_color_error::yes );
 /**
- * Print word wrapped text (with @ref color_tags) into the window.
- *
- * @param w Window we are printing in
- * @param begin_line Line in the word wrapped text that is printed first (lines before that are not printed at all).
- * @param text Text to print
- * @param base_color Color used outside of any color tags.
- * @param scroll_msg Optional, can be empty. If not empty and the text does not fit the window, the string is printed
- * on the last line (in light green), it should show how to scroll the text.
- * @return The maximal scrollable offset ([number of lines to be printed] - [lines available in the window]).
- * This allows the caller to restrict the begin_line number on future calls / when modified by the user.
- */
-int print_scrollable( const catacurses::window &w, int begin_line, const std::string &text,
-                      const nc_color &base_color, const std::string &scroll_msg );
-/**
  * Fold and print text in the given window. The function handles @ref color_tags and
  * uses them while printing.
  *
@@ -363,7 +349,6 @@ void draw_custom_border(
     nc_color FG = BORDER_COLOR, point pos = point_zero, int height = 0, int width = 0 );
 void draw_border( const catacurses::window &w, nc_color border_color = BORDER_COLOR,
                   const std::string &title = "", nc_color title_color = c_light_red );
-void draw_border_below_tabs( const catacurses::window &w, nc_color border_color = BORDER_COLOR );
 
 class border_helper
 {
@@ -751,9 +736,6 @@ std::string get_labeled_bar( double val, int width, const std::string &label, ch
 
 void draw_tab( const catacurses::window &w, int iOffsetX, const std::string &sText,
                bool bSelected );
-void draw_subtab( const catacurses::window &w, int iOffsetX, const std::string &sText,
-                  bool bSelected,
-                  bool bDecorate = true, bool bDisabled = false );
 
 // Draws multiple tabs, with the titles specified in tab_texts.
 // Also draws the line beneath the tabs and corners at the ends.

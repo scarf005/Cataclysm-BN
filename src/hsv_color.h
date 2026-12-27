@@ -49,21 +49,8 @@ struct RGBColorPair {
     void deserialize( JsonIn & );
 };
 
-struct HSVColor {
-    /// Hue: 0~393210 ( ( 1 << 16 ) - 1) * 6)
-    uint32_t H;
-    // Saturation: 0~65535
-    uint16_t S;
-    // Value: 0~255
-    uint8_t V;
-    // Alpha: 0~255
-    uint8_t A;
-};
-
 //auto rgb_from_hex_string( std::string str ) -> RGBColor;
 auto curses_color_to_RGB( const nc_color &color ) -> RGBColor;
-auto hsv2rgb( HSVColor color ) -> RGBColor;
-auto rgb2hsv( RGBColor color ) -> HSVColor;
 
 template<> struct std::hash<RGBColor> {
     std::size_t operator()( const RGBColor &color ) const noexcept {
@@ -72,17 +59,6 @@ template<> struct std::hash<RGBColor> {
         cata::hash_combine( hash, color.g );
         cata::hash_combine( hash, color.b );
         cata::hash_combine( hash, color.a );
-        return hash;
-    }
-};
-
-template<> struct std::hash<HSVColor> {
-    std::size_t operator()( const HSVColor &color ) const noexcept {
-        std::size_t hash = 0;
-        cata::hash_combine( hash, color.H );
-        cata::hash_combine( hash, color.S );
-        cata::hash_combine( hash, color.V );
-        cata::hash_combine( hash, color.A );
         return hash;
     }
 };

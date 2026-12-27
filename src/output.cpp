@@ -282,33 +282,6 @@ std::string trim_by_length( const std::string  &text, int width )
     return sText;
 }
 
-int print_scrollable( const catacurses::window &w, int begin_line, const std::string &text,
-                      const nc_color &base_color, const std::string &scroll_msg )
-{
-    const size_t wwidth = getmaxx( w );
-    const auto text_lines = foldstring( text, wwidth );
-    size_t wheight = getmaxy( w );
-    const auto print_scroll_msg = text_lines.size() > wheight;
-    if( print_scroll_msg && !scroll_msg.empty() ) {
-        // keep the last line free for a message to the player
-        wheight--;
-    }
-    if( begin_line < 0 || text_lines.size() <= wheight ) {
-        begin_line = 0;
-    } else if( begin_line + wheight >= text_lines.size() ) {
-        begin_line = text_lines.size() - wheight;
-    }
-    nc_color color = base_color;
-    for( size_t i = 0; i + begin_line < text_lines.size() && i < wheight; ++i ) {
-        print_colored_text( w, point( 0, i ), color, base_color, text_lines[i + begin_line] );
-    }
-    if( print_scroll_msg && !scroll_msg.empty() ) {
-        color = c_white;
-        print_colored_text( w, point( 0, wheight ), color, color, scroll_msg );
-    }
-    return std::max<int>( 0, text_lines.size() - wheight );
-}
-
 // returns number of printed lines
 int fold_and_print( const catacurses::window &w, point begin, int width,
                     const nc_color &base_color, const std::string &text, const char split )
@@ -605,21 +578,6 @@ void draw_border( const catacurses::window &w, nc_color border_color, const std:
     if( !title.empty() ) {
         center_print( w, 0, title_color, title );
     }
-}
-
-void draw_border_below_tabs( const catacurses::window &w, nc_color border_color )
-{
-    int width = getmaxx( w );
-    int height = getmaxy( w );
-    for( int i = 1; i < width - 1; i++ ) {
-        mvwputch( w, point( i, height - 1 ), border_color, LINE_OXOX );
-    }
-    for( int i = 3; i < height - 1; i++ ) {
-        mvwputch( w, point( 0, i ), border_color, LINE_XOXO );
-        mvwputch( w, point( width - 1, i ), border_color, LINE_XOXO );
-    }
-    mvwputch( w, point( 0, height - 1 ), border_color, LINE_XXOO ); // |_
-    mvwputch( w, point( width - 1, height - 1 ), border_color, LINE_XOOX ); // _|
 }
 
 border_helper::border_info::border_info( border_helper &helper )
@@ -1282,33 +1240,6 @@ void draw_tab( const catacurses::window &w, int iOffsetX, const std::string &sTe
     } else {
         mvwputch( w, point( iOffsetX, 2 ),      c_light_gray, LINE_XXOX ); // _|_
         mvwputch( w, point( iOffsetXRight, 2 ), c_light_gray, LINE_XXOX ); // _|_
-    }
-}
-
-void draw_subtab( const catacurses::window &w, int iOffsetX, const std::string &sText,
-                  bool bSelected,
-                  bool bDecorate, bool bDisabled )
-{
-    int iOffsetXRight = iOffsetX + utf8_width( sText ) + 1;
-
-    if( !bDisabled ) {
-        mvwprintz( w, point( iOffsetX + 1, 0 ), ( bSelected ) ? h_light_gray : c_light_gray, sText );
-    } else {
-        mvwprintz( w, point( iOffsetX + 1, 0 ), ( bSelected ) ? h_dark_gray : c_dark_gray, sText );
-    }
-
-    if( bSelected ) {
-        if( !bDisabled ) {
-            mvwputch( w, point( iOffsetX - bDecorate, 0 ),      h_light_gray, '<' );
-            mvwputch( w, point( iOffsetXRight + bDecorate, 0 ), h_light_gray, '>' );
-        } else {
-            mvwputch( w, point( iOffsetX - bDecorate, 0 ),      h_dark_gray, '<' );
-            mvwputch( w, point( iOffsetXRight + bDecorate, 0 ), h_dark_gray, '>' );
-        }
-
-        for( int i = iOffsetX + 1; bDecorate && i < iOffsetXRight; i++ ) {
-            mvwputch( w, point( i, 1 ), c_black, ' ' );
-        }
     }
 }
 
