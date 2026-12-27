@@ -30,7 +30,6 @@
 #include <memory>
 #include <optional>
 #include <queue>
-#include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -317,7 +316,6 @@ class vehicle::autodrive_controller {
 public:
     explicit autodrive_controller(const vehicle& driven_veh, const Character& driver);
     auto get_driver() -> const Character& { return driver; }
-    auto get_data() -> const auto_navigation_data& { return data; }
     void check_safe_speed();
     auto compute_next_step() -> std::optional<navigation_step>;
     auto check_collision_zone(orientation turn_dir) -> collision_check_result;
@@ -365,10 +363,6 @@ static auto normalize_orientation(int steering_turns) -> orientation {
 
 static auto to_orientation(units::angle angle) -> orientation {
     return normalize_orientation(std::lround(units::to_degrees(angle) / TURNING_INCREMENT));
-}
-
-static auto to_string(orientation dir) -> std::string {
-    return std::to_string(static_cast<int>(dir));
 }
 
 static auto operator-(const orientation& dir) -> orientation {
@@ -996,87 +990,6 @@ auto vehicle::autodrive_controller::compute_next_step() -> std::optional<navigat
     return data.path.back();
 }
 
-
-auto vehicle::get_debug_overlay_data() const
-    -> std::vector<std::tuple<point_rel_ms, int, std::string>> {
-    static const std::vector<std::string> debug_what = {"valid_position", "omt"};
-    std::vector<std::tuple<point_rel_ms, int, std::string>> ret;
-
-    const tripoint_abs_ms veh_pos = abs_ms_location();
-    if (autodrive_local_target != tripoint_abs_ms::zero()) {
-        ret.emplace_back((autodrive_local_target - veh_pos).xy(), catacurses::red, "T");
-    }
-    for (auto pt_elem : collision_check_points) {
-        ret.emplace_back(pt_elem - veh_pos.xy(), catacurses::yellow, "C");
-    }
-
-    if (!active_autodrive_controller) { return ret; }
-    const auto_navigation_data& data = active_autodrive_controller->get_data();
-
-    const orientation dir = to_orientation(face.dir());
-    for (const std::string& debug_str : debug_what) {
-        if (debug_str == "profiles") {
-            const vehicle_profile& profile = data.profile(dir);
-            for (point p : profile.occupied_zone) {
-                if (p.x == 0 && p.y == 0) {
-                    ret.emplace_back(p, catacurses::cyan, to_string(dir));
-                } else {
-                    ret.emplace_back(p, catacurses::green, "x");
-                }
-            }
-            for (point p : profile.collision_points) { ret.emplace_back(p, catacurses::red, "o"); }
-        } else if (debug_str == "is_obstacle") {
-            for (int dx = 0; dx < NAV_VIEW_SIZE_X; dx++) {
-                for (int dy = 0; dy < NAV_VIEW_SIZE_Y; dy++) {
-                    const bool obstacle = data.is_obstacle[dx][dy];
-                    const int color = obstacle ? catacurses::red : catacurses::green;
-                    const point pt = data.view_to_map.transform(point(dx, dy)) - veh_pos.raw().xy();
-                    ret.emplace_back(pt, color, obstacle ? "o" : "x");
-                }
-            }
-        } else if (debug_str == "valid_position") {
-            const orientation tdir = data.nav_to_map.inverse().transform(dir);
-            for (int dx = 0; dx < NAV_MAP_SIZE_X; dx++) {
-                for (int dy = 0; dy < NAV_MAP_SIZE_Y; dy++) {
-                    const point nav_pt(dx, dy);
-                    const bool valid = data.valid_position(tdir, nav_pt);
-                    const int color = valid ? catacurses::green : catacurses::red;
-                    const point pt = data.nav_to_map.transform(nav_pt) - veh_pos.raw().xy();
-                    ret.emplace_back(pt, color, to_string(dir));
-                }
-            }
-        } else if (debug_str == "goal_zone") {
-            std::unordered_map<point, bool> goal_map;
-            for (const node_address& addr : data.goal_zone) {
-                goal_map[addr.get_point()] |= data.nav_to_map.transform(addr.facing_dir) == dir;
-            }
-            for (const auto& entry : goal_map) {
-                const point pt = data.nav_to_map.transform(entry.first) - veh_pos.raw().xy();
-                const int color = entry.second ? catacurses::green : catacurses::yellow + 8;
-                ret.emplace_back(pt, color, "g");
-            }
-        } else if (debug_str == "goal_points") {
-            for (point p : data.goal_points) {
-                const point pt = data.nav_to_map.transform(p) - veh_pos.raw().xy();
-                ret.emplace_back(pt, catacurses::white, "G");
-            }
-        } else if (debug_str == "path") {
-            for (const auto& step : data.path) {
-                ret.emplace_back((step.pos - veh_pos).raw().xy(), 8 + catacurses::yellow,
-                                 to_string(step.steering_dir));
-            }
-        } else if (debug_str == "omt") {
-            const point offset = (project_to<coords::ms>(data.current_omt) - veh_pos).raw().xy();
-            static const std::vector<point> corners =
-                {point_zero, {0, OMT_SIZE - 1}, {OMT_SIZE - 1, 0}, {OMT_SIZE - 1, OMT_SIZE - 1}};
-            for (point corner : corners) {
-                ret.emplace_back(corner + offset, catacurses::cyan, "+");
-            }
-        }
-    }
-    return ret;
-}
-
 auto vehicle::do_autodrive(Character& driver) -> autodrive_result {
     if (!is_autodriving) { return autodrive_result::abort; }
     if (!player_in_control(driver) || skidding) {
@@ -1169,6 +1082,5 @@ void vehicle::stop_autodriving(bool apply_brakes) {
     is_following = false;
     autopilot_on = false;
     autodrive_local_target = tripoint_abs_ms::zero();
-    collision_check_points.clear();
     active_autodrive_controller.reset();
 }

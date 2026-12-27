@@ -369,7 +369,6 @@ auto vehicle_stack::max_volume() const -> units::volume {
 void vehicle::copy_static_from(const vehicle& source) {
     // next_hack_id isn't copied
     // parts isn't copied;
-    collision_check_points = source.collision_check_points;
     owner = source.owner;
     old_owner = source.old_owner;
     coefficient_air_resistance = source.coefficient_air_resistance;
@@ -1132,7 +1131,6 @@ auto vehicle::immediate_path(units::angle rotate) -> std::set<point_abs_ms> {
             points_to_check.emplace(point_to_add);
         }
     }
-    collision_check_points = points_to_check;
     return points_to_check;
 }
 

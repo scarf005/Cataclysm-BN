@@ -5307,11 +5307,6 @@ void game::draw_ter( const bool draw_sounds )
               draw_sounds );
 }
 
-auto game::visibility_cache_z() -> int
-{
-    return is_looking ? u.bub_pos().z() : ter_view_p.z();
-}
-
 auto game::refresh_player_visibility_cache_if_needed( const bool player_map_cache_current,
         const bool skip_lightmap ) -> void
 {
@@ -10062,16 +10057,6 @@ bool game::check_near_zone( const zone_type_id &type, const tripoint_bub_ms &whe
     return zone_manager::get_manager().has_near( type, bub_to_abs( where ) );
 }
 
-bool game::is_zones_manager_open() const
-{
-    return zones_manager_open;
-}
-
-bool game::is_zone_submap_grid_overlay_enabled() const
-{
-    return zone_submap_grid_overlay;
-}
-
 static void zones_manager_shortcuts( const catacurses::window &w_info, const bool overlay_enabled,
                                      const bool submap_grid_enabled )
 {
@@ -10498,7 +10483,6 @@ void game::zones_manager()
         }
     } );
 
-    zones_manager_open = true;
     do {
         if( action == "ADD_ZONE" ) {
             do { // not a loop, just for quick bailing out if canceled
@@ -10722,7 +10706,6 @@ void game::zones_manager()
             }
         }
     } while( action != "QUIT" );
-    zones_manager_open = false;
     ctxt.reset_timeout();
     zone_cb = nullptr;
 
@@ -11272,26 +11255,8 @@ auto game::reapply_overmap_zoom() -> void
 {
 }
 
-auto game::reset_overmap_zoom() -> void
-{
-}
-
-void game::reset_zoom()
-{
-}
-
-void game::set_zoom( const float level )
-{
-    static_cast<void>( level );
-}
-
 auto game::reapply_zoom() -> void
 {
-}
-
-float game::get_zoom() const
-{
-    return DEFAULT_TILESET_ZOOM;
 }
 
 int game::get_moves_since_last_save() const

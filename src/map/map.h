@@ -1200,11 +1200,6 @@ public:
     /**
      * Returns the full harvest list, for spawning.
      */
-    // as above, but for furniture
-    auto get_known_connections_f(
-        const tripoint_bub_ms& p, int connect_group,
-        const std::map<tripoint_bub_ms, furn_id>& override = {}) const -> uint8_t;
-
     auto get_harvest(const tripoint_bub_ms& p) const -> const harvest_id&;
     /**
      * Returns names of the items that would be dropped.

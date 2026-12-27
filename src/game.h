@@ -229,7 +229,6 @@ class game : public submap_load_listener
         void draw( ui_adaptor &ui );
         void draw_ter( bool draw_sounds = true );
         void draw_ter( const tripoint_bub_ms &center, bool looking = false, bool draw_sounds = true );
-        auto visibility_cache_z() -> int;
         auto refresh_player_visibility_cache_if_needed( bool player_map_cache_current = false,
                 bool skip_lightmap = false ) -> void;
 
@@ -689,8 +688,6 @@ class game : public submap_load_listener
         bool check_zone( const zone_type_id &type, const tripoint_bub_ms &where ) const;
         /** Checks whether or not there is a zone of particular type nearby */
         bool check_near_zone( const zone_type_id &type, const tripoint_bub_ms &where ) const;
-        bool is_zones_manager_open() const;
-        bool is_zone_submap_grid_overlay_enabled() const;
         void zones_manager();
 
         // Look at nearby terrain ';', or select zone points
@@ -745,15 +742,10 @@ class game : public submap_load_listener
         void zoom_out_overmap();
         /// Applies the stored overmap zoom to the overmap tile context; call when the overmap opens.
         auto reapply_overmap_zoom() -> void;
-        /// Resets the stored overmap zoom to the default and applies it to the overmap tile context.
-        auto reset_overmap_zoom() -> void;
         void zoom_in();
         void zoom_out();
-        void reset_zoom();
-        void set_zoom( float level );
         /// Applies the stored main-view zoom to the tile context even when the value is unchanged.
         auto reapply_zoom() -> void;
-        float get_zoom() const;
         int get_moves_since_last_save() const;
         int get_user_action_counter() const;
 
@@ -1289,8 +1281,6 @@ class game : public submap_load_listener
         bool processing_npcs_ = false;
         /** Is this the first redraw since waiting (sleeping or activity) started */
         bool first_redraw_since_waiting_started = true;
-        /** Is Zone manager open or not - changes graphics of some zone tiles */
-        bool zones_manager_open = false;
         /** Zone manager toggle for submap grid overlay (only active while the UI is open) */
         bool zone_submap_grid_overlay = false;
 
@@ -1300,7 +1290,6 @@ class game : public submap_load_listener
 
         /** How far the tileset should be zoomed out, 16 is default. 32 is zoomed in by x2, 8 is zoomed out by x0.5 */
         float tileset_zoom = 0;
-        int overmap_tileset_zoom = DEFAULT_TILESET_ZOOM;
 
         /** Seed for all the random numbers that should have consistent randomness (weather). */
         unsigned int seed = 0;

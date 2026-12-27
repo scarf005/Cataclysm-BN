@@ -2445,50 +2445,6 @@ auto map::get_known_connections(
     return val;
 }
 
-
-auto map::get_known_connections_f(
-    const tripoint_bub_ms& p, int connect_group,
-    const std::map<tripoint_bub_ms, furn_id>& override) const -> uint8_t {
-    const level_cache& ch = access_cache(p.z());
-    if (!ch.inbounds(p.xy())) { return 0; }
-    uint8_t val = 0;
-    std::function<bool(const tripoint_bub_ms&)> is_memorized;
-    avatar& player_character = get_avatar();
-    is_memorized = [&](const tripoint_bub_ms& q) {
-        return player_character.get_memorized_symbol(map_local_to_abs(*this, q));
-    };
-
-    const bool overridden = override.contains(p);
-    const bool is_transparent =
-        ch.transparency_cache[ch.idx(p.x(), p.y())] > LIGHT_TRANSPARENCY_SOLID;
-
-    // populate connection information
-    for (int i = 0; i < 4; ++i) {
-        auto pt = p + offsets[i];
-        if (!inbounds(pt)) { continue; }
-        const auto neighbour_override = override.find(pt);
-        const bool neighbour_overridden = neighbour_override != override.end();
-        // if there's some non-memory terrain to show at the neighboring tile
-        const bool may_connect =
-            neighbour_overridden
-            || get_visibility(
-                   ch.visibility_cache[ch.idx(pt.x(), pt.y())], get_visibility_variables_cache())
-                   == visibility_type::VIS_CLEAR
-            ||
-            // or if an actual center tile is transparent or
-            // next to a memorized tile
-            (!overridden && (is_transparent || is_memorized(pt)));
-        if (may_connect) {
-            const furn_t& neighbour_furn =
-                neighbour_overridden ? neighbour_override->second.obj() : furn(pt).obj();
-            if (neighbour_furn.connects_to(connect_group)) { val += 1 << i; }
-        }
-    }
-
-    return val;
-}
-
-
 /*
  * Get the results of harvesting this tile's furniture or terrain
  */

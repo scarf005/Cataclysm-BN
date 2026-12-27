@@ -579,8 +579,6 @@ public:
     auto handle_potential_theft(avatar& you, bool check_only = false, bool prompt = true) -> bool;
     // project a tileray forward to predict obstacles
     auto immediate_path(units::angle rotate = 0_degrees) -> std::set<point_abs_ms>;
-    // This would require a proper rework to make 3D. Stays 2D for now.
-    std::set<point_abs_ms> collision_check_points;
     void autopilot_patrol();
     auto get_angle_from_targ(const tripoint_abs_ms& targ) -> units::angle;
     void drive_to_local_target(const tripoint_abs_ms& target, bool follow_protocol);
@@ -1865,10 +1863,6 @@ public:
 
     // current noise of vehicle (engine working, etc.)
     unsigned char vehicle_noise = 0;
-
-    // Returns debug data to overlay on the screen, a vector of {map tile position
-    // relative to vehicle pos, color and text}.
-    auto get_debug_overlay_data() const -> std::vector<std::tuple<point_rel_ms, int, std::string>>;
 
     // Set cruise control
     void set_cruise_control_speed();
