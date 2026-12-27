@@ -78,6 +78,10 @@ auto discard() -> void {
     held.reset();
 }
 
+auto rename(const std::string& from, const std::string& to) -> void {
+    if (held && held->player == from) { held->player = to; }
+}
+
 auto forget() -> void { held.reset(); }
 
 } // namespace records_store

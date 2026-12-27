@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 namespace records {
 struct pieces;
 }
@@ -19,6 +21,8 @@ auto is_held() -> bool;
 /// Hand over what the next save must have. Call it before that save starts. Does nothing if the
 /// files stay the engine's. Throws what the server refused.
 auto set(const records::pieces& now) -> void;
+/// Follow a player whose files the server renamed.
+auto rename(const std::string& from, const std::string& to) -> void;
 /// Forget what set() gave for a game that failed to start.
 auto discard() -> void;
 /// The server let go of the character.

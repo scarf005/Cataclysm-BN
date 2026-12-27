@@ -154,3 +154,18 @@ TEST_CASE("records open returns a large memorial log", "[records_store][calculat
     const auto reply = on_server();
     CHECK((reply.at("log") == log));
 }
+
+/// The server moves the records with the player. Check the engine's owner before another save
+/// could reopen the files under their new name.
+TEST_CASE("records follow a renamed player immediately", "[records_store][save]") {
+    const auto fixture = new_records();
+    auto& you = get_avatar();
+    records::remember("portal_survived");
+    REQUIRE(g->save(false));
+    const auto before = on_server();
+    const auto name = you.get_save_id() + "_renamed";
+    REQUIRE(g->get_active_world()->rename_player(you.get_save_id(), name));
+    you.set_save_id(name);
+    CHECK(records_store::is_held());
+    CHECK(on_server() == before);
+}

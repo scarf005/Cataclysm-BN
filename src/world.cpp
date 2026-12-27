@@ -614,6 +614,7 @@ auto world::rename_player( const std::string &from, const std::string &to ) -> b
         request( "world.rename_player", {{ "from", old_name }, { "to", new_name }} );
         overmap_notes::rename_character( old_name, new_name );
         morale_store::rename( old_name, new_name );
+        records_store::rename( old_name, new_name );
         return true;
     } catch( const std::exception &err ) {
         popup( _( "The save file could not be renamed: %s" ), err.what() );
