@@ -146,6 +146,9 @@ struct sidebar_value {
     std::string side = {};
     int width = 0;
     game_client::interaction_canvas canvas;
+    /// Terminal rows occupied by the pixel minimap. Zero height means the panel is hidden.
+    int minimap_row = 0;
+    int minimap_height = 0;
     auto operator<=>(const sidebar_value&) const = default;
 };
 /// What the avatar is busy with over turns, as the native wait popup names it: the activity's id

@@ -509,6 +509,10 @@ auto write(json_writer& out, const sidebar_value& value) -> void {
         member(out, "side", value.side);
         member(out, "width", value.width);
         member(out, "canvas", value.canvas);
+        if (value.minimap_height > 0) {
+            member(out, "minimap_row", value.minimap_row);
+            member(out, "minimap_height", value.minimap_height);
+        }
     });
 }
 auto write(json_writer& out, const activity_value& value) -> void {

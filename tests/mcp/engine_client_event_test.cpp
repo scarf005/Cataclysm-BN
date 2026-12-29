@@ -390,6 +390,8 @@ TEST_CASE(
 
     auto hurt = walked;
     ada.sidebar.width = 90;
+    ada.sidebar.minimap_row = 18;
+    ada.sidebar.minimap_height = 12;
     ada.inventory.clear();
     hurt.world.avatar = ada;
     const auto next = publish(stream, hurt);
@@ -397,6 +399,8 @@ TEST_CASE(
         serialize_events({.epoch = "epoch:a", .events = {next}}));
     const auto& next_avatar = next_wire["events"][0]["changes"]["avatar"];
     CHECK(next_avatar["sidebar"]["width"] == 90);
+    CHECK(next_avatar["sidebar"]["minimap_row"] == 18);
+    CHECK(next_avatar["sidebar"]["minimap_height"] == 12);
     CHECK_FALSE(next_avatar.contains("inventory"));
     CHECK(next_avatar["keep"] == nlohmann::json::parse(R"(["stats"])"));
 

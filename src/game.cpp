@@ -5119,6 +5119,10 @@ void game::draw( ui_adaptor &ui )
 void game::draw_panels( bool force_draw )
 {
     ZoneScopedN( "draw_panels" );
+    // A full redraw may remove or move the protocol sidebar's Map panel.
+    if( force_draw && protocol_engine() ) {
+        w_pixel_minimap = {};
+    }
     static int previous_turn = -1;
     const int current_turn = to_turns<int>( calendar::turn - calendar::turn_zero );
     const bool draw_this_turn = current_turn > previous_turn || force_draw;

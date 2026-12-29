@@ -1390,9 +1390,13 @@ auto capture_sidebar() -> sidebar_value {
     const auto right = get_option<std::string>("SIDEBAR_POSITION") == "right";
     const auto width = right ? manager.get_width_right() : manager.get_width_left();
     const auto left = right ? TERMX - width : 0;
-    return {.side = right ? "right" : "left",
-            .width = width,
-            .canvas = game_client::terminal_canvas({point(left, 0), point(left + width, TERMY)})};
+    const auto& map = g->w_pixel_minimap;
+    return {
+        .side = right ? "right" : "left",
+        .width = width,
+        .canvas = game_client::terminal_canvas({point(left, 0), point(left + width, TERMY)}),
+        .minimap_row = getbegy(map),
+        .minimap_height = getmaxx(map) == width ? getmaxy(map) : 0};
 }
 
 /// What the avatar is busy with, as the native wait popup names it; none for an activity it does
